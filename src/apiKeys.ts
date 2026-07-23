@@ -1,17 +1,23 @@
 /**
- * @fileoverview Client for API key management at `/api/v1/keys`.
+ * @fileoverview Client for tenant API key management at `/api/v1/keys`.
+ *
+ * Responsibilities: create/list/get/update/revoke/rotate/validate pipeline API
+ * keys for the authenticated tenant session.
+ * Boundaries: requires JWT `bearerToken` (fail-closed) — pipeline API keys
+ * cannot manage other keys. Secret values appear only once on create/rotate.
+ * System interactions: `fetch` → Cloy API; auth via `auth.resolveAuthHeaders`;
+ * errors via {@link ApiKeysApiError} / {@link CloyApiError}.
  *
  * @packageDocumentation
  * @module ApiKeys
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError, SDK_VERSION } from "./client";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "2.0.0";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -141,7 +147,7 @@ export class ApiKeysClient {
    * @throws {Error} When bearerToken is not provided
    */
   constructor(config: CloyAuthConfig) {
-    if (!config.bearerToken) {
+    if (!config.bearerToken?.trim()) {
       throw new Error("ApiKeysClient requires bearerToken (JWT)");
     }
     this.auth = config;
@@ -185,18 +191,42 @@ export class ApiKeysClient {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), this.timeout);
       try {
-        const resp = await fetch(url, {
-          method,
-          headers,
-          body: body ? JSON.stringify(body) : undefined,
-          signal: ctrl.signal,
-        });
+        let resp: Response;
+        try {
+          resp = await fetch(url, {
+            method,
+            headers,
+            body: body ? JSON.stringify(body) : undefined,
+            signal: ctrl.signal,
+          });
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : String(err);
+          // eslint-disable-next-line no-console -- SDK has no logger dependency
+          console.error(`[cloy-sdk] ApiKeysClient: network error on ${method} ${path}:`, reason);
+          throw err instanceof Error ? err : new Error(reason);
+        }
 
         if (!RETRY_STATUSES.has(resp.status)) {
-          const json = await resp.json();
-          if (!resp.ok) {
+          let json: Record<string, unknown>;
+          try {
+            json = (await resp.json()) as Record<string, unknown>;
+          } catch (err: unknown) {
+            const reason = err instanceof Error ? err.message : String(err);
+            // eslint-disable-next-line no-console -- SDK has no logger dependency
+            console.error(`[cloy-sdk] ApiKeysClient: failed to parse response for ${method} ${path}:`, reason);
             throw new ApiKeysApiError(
-              json?.detail?.message ?? json?.detail ?? json?.message ?? resp.statusText,
+              `Invalid JSON response (${resp.status}): ${reason}`,
+              resp.status,
+            );
+          }
+          if (!resp.ok) {
+            const detail = json?.detail;
+            const detailMsg =
+              detail && typeof detail === "object"
+                ? String((detail as Record<string, unknown>).message ?? detail)
+                : detail;
+            throw new ApiKeysApiError(
+              String(detailMsg ?? json?.message ?? resp.statusText),
               resp.status,
               json,
             );
@@ -205,7 +235,13 @@ export class ApiKeysClient {
         }
 
         if (attempt === MAX_RETRIES) {
-          lastErr = new ApiKeysApiError(`Server error (${resp.status}) after ${MAX_RETRIES} retries`, resp.status, {});
+          lastErr = new ApiKeysApiError(
+            `Server error (${resp.status}) after ${MAX_RETRIES} retries`,
+            resp.status,
+            {},
+          );
+          // eslint-disable-next-line no-console -- SDK has no logger dependency
+          console.error(`[cloy-sdk] ApiKeysClient: ${lastErr.message}`);
           break;
         }
 
@@ -273,10 +309,18 @@ export class ApiKeysClient {
   }
 
   /**
+   * Validate an API key via the backend contract (`apiKey` query param).
+   *
+   * Callers must not log the full request URL — the key is transmitted as a
+   * query parameter per `POST /api/v1/keys/validate`.
+   *
    * @param apiKey - API key value to validate
    * @returns Validation result
+   * @throws {Error} When apiKey is empty
    */
   async validateKey(apiKey: string): Promise<{ valid: boolean; keyPrefix?: string }> {
-    return this.request("POST", "/validate", undefined, { apiKey });
+    const key = apiKey?.trim();
+    if (!key) throw new Error("apiKey is required for validateKey");
+    return this.request("POST", "/validate", undefined, { apiKey: key });
   }
 }

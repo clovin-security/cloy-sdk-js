@@ -1,6 +1,12 @@
 /**
  * @fileoverview Shared type definitions for all SDK clients.
  *
+ * Responsibilities: auth config, marketplace persona SSOT for the JS SDK,
+ * pipeline/webhook/extension/VPN/proxy request and response contracts.
+ * Boundaries: no runtime I/O — wire shapes only. Persona slug SSOT must match
+ * backend `agents.contracts.personaContract.PRODUCT_PERSONA_TYPES` (18 rows).
+ * System interactions: imported by every client module and `index.ts` re-exports.
+ *
  * @packageDocumentation
  * @module Types
  */
@@ -11,8 +17,11 @@
 
 /** Authentication and client configuration options. */
 export interface CloyAuthConfig {
-  /** API key (`cloy_sk_live_...` or `cloy_sk_test_...`) */
-  apiKey: string;
+  /**
+   * Pipeline API key (`cloy_live_*` / `cloy_test_*` / legacy `cloy_sk_*`).
+   * Optional when `bearerToken` is set.
+   */
+  apiKey?: string;
   /** Base URL of the Cloy API (default: https://api.clovinsec.com) */
   baseUrl?: string;
   /** Request timeout in milliseconds (default: 30000) */
@@ -39,35 +48,52 @@ export interface CloyAuthConfig {
 // PERSONAS
 // =============================================================================
 
-/** Available security agent persona types. */
+/**
+ * Marketplace security agent persona types.
+ *
+ * Must stay aligned with backend `PRODUCT_PERSONA_TYPES` (18 rows).
+ * Utility/executive personas are not product-run targets for plugins.
+ */
 export type PersonaType =
   | "pentester"
-  | "cloudSecurity"
-  | "redTeamer"
   | "socAnalyst"
-  | "threatHunter"
+  | "redTeamer"
+  | "securityArchitect"
   | "securityResearcher"
   | "compliance"
-  | "forensics"
   | "malwareAnalyst"
-  | "securityArchitect"
+  | "forensics"
   | "threatIntel"
-  | "aiSecurity";
+  | "aiSecurity"
+  | "cloudSecurity"
+  | "threatHunter"
+  | "secureCodeReview"
+  | "secOpsManager"
+  | "riskManager"
+  | "incidentResponder"
+  | "personalSecurity"
+  | "vciso";
 
-/** Human-readable labels for each persona type. */
+/** Human-readable labels for each marketplace persona type. */
 export const PERSONA_LABELS: Record<PersonaType, string> = {
   pentester: "Penetration Tester",
-  cloudSecurity: "Cloud Security",
-  redTeamer: "Red Team Operator",
   socAnalyst: "SOC Analyst",
-  threatHunter: "Threat Hunter",
+  redTeamer: "Red Team Operator",
+  securityArchitect: "Security Architect",
   securityResearcher: "Security Researcher",
   compliance: "Compliance Auditor",
-  forensics: "Digital Forensics",
   malwareAnalyst: "Malware Analyst",
-  securityArchitect: "Security Architect",
+  forensics: "Digital Forensics",
   threatIntel: "Threat Intelligence",
   aiSecurity: "ML/AI Security",
+  cloudSecurity: "Cloud Security",
+  threatHunter: "Threat Hunter",
+  secureCodeReview: "Secure Code Review",
+  secOpsManager: "SecOps Manager",
+  riskManager: "Risk Manager",
+  incidentResponder: "Incident Responder",
+  personalSecurity: "Personal Security",
+  vciso: "vCISO",
 };
 
 // =============================================================================
@@ -95,9 +121,6 @@ export type ScanType =
 /** Backend pipeline run kind (POST /pipeline/runs runType field). */
 export type PipelineRunType = "agent_scan" | "tool_ingest" | "webhook_trigger";
 
-/** @deprecated Use {@link ScanType} for scan depth. */
-export type RunType = ScanType;
-
 /** Finding severity level. */
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 
@@ -111,7 +134,11 @@ export interface PipelineRunRequest {
   scanType?: ScanType;
   /** Backend run kind; defaults to agent_scan server-side */
   pipelineRunType?: PipelineRunType;
-  /** @deprecated Use scanType. Legacy callers passed scan depth here. */
+  /**
+   * Legacy field still accepted by plugins: scan depth (`ScanType`) or
+   * pipeline kind (`PipelineRunType`). Prefer `scanType` / `pipelineRunType`.
+   * Unknown values fail closed in `normalizePipelineRunRequest`.
+   */
   runType?: ScanType | PipelineRunType;
   /** Maximum agent iterations for the scan */
   maxIterations?: number;

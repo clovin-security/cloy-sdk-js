@@ -1,6 +1,12 @@
 /**
  * @fileoverview Typed error subclasses for common Cloy API error codes.
  *
+ * Responsibilities: `CloyApiError` base type plus typed subclasses for known
+ * machine codes (`PIPELINE_LIMIT_EXCEEDED`, `SUBSCRIPTION_REQUIRED`,
+ * `INSUFFICIENT_PERMISSIONS`) and {@link resolveCloyError} mapping.
+ * Boundaries: does not perform HTTP — clients throw these after parsing
+ * responses. No silent success paths; unrecognized codes stay as `CloyApiError`.
+ *
  * @packageDocumentation
  * @module Errors
  */

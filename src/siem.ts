@@ -1,5 +1,10 @@
 /**
- * @fileoverview SIEM integrations client.
+ * @fileoverview SIEM integrations client (`/api/v1/integrations/siem`).
+ *
+ * Responsibilities: Elasticsearch/Wazuh status, search, rules, and active
+ * response HTTP I/O. Boundaries: SIEM operations only — connectors live on
+ * sibling connector routers; auth via `auth.ts`.
+ * System interactions: `fetch` → SIEM operations router; errors as `SiemApiError`.
  *
  * @packageDocumentation
  * @module SIEM
@@ -11,6 +16,7 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
+const SDK_VERSION = "2.0.0";
 
 /** Connection status and capabilities for a SIEM platform. */
 export interface SiemStatus {
@@ -146,20 +152,38 @@ export class SiemClient {
         headers: {
           ...resolveAuthHeaders(this.auth),
           "Content-Type": "application/json",
-          "User-Agent": "@cloy/sdk/2.0.0",
+          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+          "X-Cloy-Request-Id": randomToken(16),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new SiemApiError(
-          json?.detail ?? json?.message ?? resp.statusText,
-          resp.status,
-          json,
-        );
+      const raw = await resp.text();
+      let json: Record<string, unknown> = {};
+      if (raw.trim()) {
+        try {
+          json = JSON.parse(raw) as Record<string, unknown>;
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : String(err);
+          throw new SiemApiError(
+            `SIEM response was not valid JSON (${resp.status}): ${reason}`,
+            resp.status,
+            raw.slice(0, 500),
+          );
+        }
       }
-      return (json?.data ?? json) as T;
+      if (!resp.ok) {
+        const detail =
+          (typeof json.detail === "string" && json.detail) ||
+          (typeof json.message === "string" && json.message) ||
+          resp.statusText ||
+          `HTTP ${resp.status}`;
+        throw new SiemApiError(detail, resp.status, json);
+      }
+      if (Object.prototype.hasOwnProperty.call(json, "data")) {
+        return json.data as T;
+      }
+      return json as T;
     } finally {
       clearTimeout(timer);
     }
@@ -485,4 +509,10 @@ export class SiemClient {
   }): Promise<{ success: boolean; message?: string }> {
     return this.request("POST", "/wazuh/active-response", req);
   }
+}
+
+function randomToken(bytes = 16): string {
+  const buf = new Uint8Array(bytes);
+  (globalThis.crypto || require("crypto").webcrypto).getRandomValues(buf);
+  return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }

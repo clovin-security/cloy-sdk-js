@@ -5,10 +5,15 @@
  * @module LlmProviders
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
+const SDK_VERSION = "2.0.0";
+const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1_000;
 
 /** Supported LLM provider identifiers. */
 export type LlmProvider =
@@ -100,9 +105,10 @@ export class LlmProvidersApiError extends CloyApiError {}
  * ```
  */
 export class LlmProvidersClient {
-  private readonly token: string;
+  private token: string;
   private readonly baseUrl: string;
   private readonly timeout: number;
+  private _lastRequestId = "";
 
   /**
    * Create a new LlmProvidersClient.
@@ -118,8 +124,8 @@ export class LlmProvidersClient {
     baseUrl?: string;
     timeout?: number;
   }) {
-    if (!config.bearerToken) throw new Error("Bearer token is required");
-    this.token = config.bearerToken;
+    if (!config.bearerToken?.trim()) throw new Error("Bearer token is required");
+    this.token = config.bearerToken.trim();
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }
@@ -128,9 +134,20 @@ export class LlmProvidersClient {
    * Update the bearer token used for API requests.
    *
    * @param token - The new bearer token
+   * @throws {Error} When token is empty
    */
   setToken(token: string): void {
-    (this as unknown as { token: string }).token = token;
+    if (!token?.trim()) throw new Error("Bearer token is required");
+    this.token = token.trim();
+  }
+
+  /**
+   * Return the request ID of the most recent API request.
+   *
+   * @returns The last X-Cloy-Request-Id header value
+   */
+  getLastRequestId(): string {
+    return this._lastRequestId;
   }
 
   private async request<T>(
@@ -144,31 +161,64 @@ export class LlmProvidersClient {
       const qs = new URLSearchParams(query).toString();
       if (qs) url += `?${qs}`;
     }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeout);
-    try {
-      const resp = await fetch(url, {
-        method,
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          "Content-Type": "application/json",
-          "User-Agent": "@cloy/sdk/2.0.0",
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        signal: ctrl.signal,
-      });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new LlmProvidersApiError(
-          json?.detail ?? json?.message ?? resp.statusText,
-          resp.status,
-          json,
-        );
-      }
-      return (json?.data ?? json) as T;
-    } finally {
-      clearTimeout(timer);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.token}`,
+      "Content-Type": "application/json",
+      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      "X-Cloy-Request-Id": randomToken(16),
+    };
+    this._lastRequestId = headers["X-Cloy-Request-Id"];
+    if (IDEMPOTENT_METHODS.has(method)) {
+      headers["Idempotency-Key"] = randomToken(24);
     }
+
+    let delayMs = RETRY_BASE_DELAY_MS;
+    let lastErr: Error = new Error("No attempts made");
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), this.timeout);
+      try {
+        const resp = await fetch(url, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : undefined,
+          signal: ctrl.signal,
+        });
+
+        if (!RETRY_STATUSES.has(resp.status)) {
+          const json = await resp.json();
+          if (!resp.ok) {
+            throw new LlmProvidersApiError(
+              json?.detail ?? json?.message ?? resp.statusText,
+              resp.status,
+              json,
+            );
+          }
+          return (json?.data ?? json) as T;
+        }
+
+        if (attempt === MAX_RETRIES) {
+          lastErr = new LlmProvidersApiError(
+            `Server error (${resp.status}) after ${MAX_RETRIES} retries`,
+            resp.status,
+            {},
+          );
+          break;
+        }
+
+        const retryAfter = resp.headers.get("Retry-After");
+        if (retryAfter && /^\d+$/.test(retryAfter.trim())) {
+          delayMs = parseInt(retryAfter, 10) * 1_000;
+        } else {
+          delayMs = Math.min(delayMs * 2, 60_000);
+        }
+        await sleep(delayMs);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastErr;
   }
 
   /**
@@ -309,4 +359,18 @@ export class LlmProvidersClient {
     if (options?.since) q.since = options.since;
     return this.request("GET", `/${provider}/usage-logs`, undefined, q);
   }
+}
+
+function randomToken(bytes = 16): string {
+  const buf = new Uint8Array(bytes);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Secure random unavailable: Web Crypto API required");
+  }
+  cryptoApi.getRandomValues(buf);
+  return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

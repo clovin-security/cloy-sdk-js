@@ -135,8 +135,7 @@ export function makeRateLimiter(
  * Middleware that validates Cloy webhook HMAC-SHA256 signatures.
  *
  * Reads the webhook secret from the CLOY_WEBHOOK_SECRET environment variable.
- * In development mode, the signature check is skipped with a warning when
- * the secret is not configured.
+ * Missing secret always fails closed (503) — never skip verification.
  *
  * @param req - Express request object
  * @param res - Express response object
@@ -152,23 +151,27 @@ export function validateCloyWebhook(
 ): void {
   const secret = process.env.CLOY_WEBHOOK_SECRET;
   if (!secret) {
-    const env = (process.env.NODE_ENV || "development").toLowerCase();
-    if (env !== "development") {
-      res.status(503).json({ error: "Webhook endpoint unavailable \u2014 CLOY_WEBHOOK_SECRET not configured" });
-      return;
-    }
-    console.warn("[cloy-webhook] CLOY_WEBHOOK_SECRET not set \u2014 skipping signature check (dev only)");
-    next();
+    res.status(503).json({ error: "Webhook endpoint unavailable — CLOY_WEBHOOK_SECRET not configured" });
     return;
   }
   const sig = (req.headers["x-cloy-signature"] as string) ?? "";
-  const raw: Buffer = (req as any).rawBody ?? Buffer.from(JSON.stringify(req.body));
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const raw: Buffer = rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
   const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
   try {
-    if (!crypto.timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"))) {
-      res.status(401).json({ error: "Invalid webhook signature" }); return;
+    const sigBuf = Buffer.from(sig, "hex");
+    const expectedBuf = Buffer.from(expected, "hex");
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      res.status(401).json({ error: "Invalid webhook signature" });
+      return;
     }
-  } catch { res.status(401).json({ error: "Invalid webhook signature" }); return; }
+  } catch (err: unknown) {
+    if (!(err instanceof TypeError) && !(err instanceof RangeError)) {
+      throw err;
+    }
+    res.status(401).json({ error: "Invalid webhook signature" });
+    return;
+  }
   next();
 }
 
@@ -199,7 +202,10 @@ export function validateTarget(t: unknown): t is string {
       if (/^192\.168\./.test(h)) return false;
       if (/^169\.254\./.test(h)) return false;
       if (/^(metadata\.google\.internal|metadata\.internal|100\.100\.100\.200)$/.test(h)) return false;
-    } catch (_) { return false; }
+    } catch (urlErr: unknown) {
+      if (!(urlErr instanceof TypeError)) throw urlErr;
+      return false;
+    }
   }
   return true;
 }
@@ -240,11 +246,15 @@ export async function retry<T>(
   attempts = 3,
   delayMs = 1_000,
 ): Promise<T> {
+  let lastErr: unknown;
   for (let i = 1; i <= attempts; i++) {
-    try { return await fn(); } catch (err: any) {
-      if (i === attempts) throw err;
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      lastErr = err;
+      if (i === attempts) break;
       await new Promise((r) => setTimeout(r, delayMs * 2 ** (i - 1)));
     }
   }
-  throw new Error("retry exhausted");
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "retry exhausted"));
 }

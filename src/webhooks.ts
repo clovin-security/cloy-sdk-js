@@ -1,5 +1,9 @@
 /**
- * @fileoverview Platform webhook subscription client.
+ * @fileoverview Platform webhook subscription client (`/api/v1/webhooks`).
+ *
+ * Responsibilities: tenant webhook CRUD, delivery event listing, and test ping.
+ * Boundaries: platform webhooks only — pipeline-run webhooks use `CloyClient`.
+ * System interactions: `fetch` → webhooks router; auth via `auth.ts`.
  *
  * @packageDocumentation
  * @module Webhooks
@@ -11,6 +15,7 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
+const SDK_VERSION = "2.0.0";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -148,7 +153,7 @@ export class WebhooksClient {
     const headers: Record<string, string> = {
       ...resolveAuthHeaders(this.auth),
       "Content-Type": "application/json",
-      "User-Agent": "@cloy/sdk/2.0.0",
+      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
@@ -174,15 +179,32 @@ export class WebhooksClient {
 
         if (!RETRY_STATUSES.has(resp.status)) {
           this.onResponse?.(method, path, resp.status, Date.now() - hookStartTime, this._lastRequestId);
-          const json = await resp.json();
-          if (!resp.ok) {
-            throw new WebhooksApiError(
-              json?.detail ?? json?.message ?? resp.statusText,
-              resp.status,
-              json,
-            );
+          const raw = await resp.text();
+          let json: Record<string, unknown> = {};
+          if (raw.trim()) {
+            try {
+              json = JSON.parse(raw) as Record<string, unknown>;
+            } catch (err: unknown) {
+              const reason = err instanceof Error ? err.message : String(err);
+              throw new WebhooksApiError(
+                `Webhooks response was not valid JSON (${resp.status}): ${reason}`,
+                resp.status,
+                raw.slice(0, 500),
+              );
+            }
           }
-          return (json?.data ?? json) as T;
+          if (!resp.ok) {
+            const detail =
+              (typeof json.detail === "string" && json.detail) ||
+              (typeof json.message === "string" && json.message) ||
+              resp.statusText ||
+              `HTTP ${resp.status}`;
+            throw new WebhooksApiError(detail, resp.status, json);
+          }
+          if (Object.prototype.hasOwnProperty.call(json, "data")) {
+            return json.data as T;
+          }
+          return json as T;
         }
 
         if (attempt === MAX_RETRIES) {

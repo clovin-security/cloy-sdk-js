@@ -1,6 +1,13 @@
 /**
  * @fileoverview Auth header builders for pipeline, MCP, and extension tokens.
  *
+ * Responsibilities: classify token kinds (`cloy_live_*` / `cloy_mcp_*` /
+ * `cloy_ext_*`) and build fail-closed HTTP auth headers for SDK clients.
+ * Boundaries: does not validate secrets against the API — only format and
+ * presence checks. Callers must supply real keys/tokens from env or vault.
+ * System interactions: consumed by `client.ts`, `apiKeys.ts`, collaboration /
+ * enterprise-infra clients, and MCP modules.
+ *
  * @packageDocumentation
  * @module Auth
  */
@@ -38,7 +45,7 @@ export function isPipelineApiKey(token: string): boolean {
  * @returns `true` if the token starts with `cloy_mcp_`
  */
 export function isMcpToken(token: string): boolean {
-  return token.startsWith("cloy_mcp_");
+  return Boolean(token) && token.startsWith("cloy_mcp_");
 }
 
 /**
@@ -55,14 +62,15 @@ export function isMcpToken(token: string): boolean {
  * ```
  */
 export function isExtensionToken(token: string): boolean {
-  return token.startsWith("cloy_ext_");
+  return Boolean(token) && token.startsWith("cloy_ext_");
 }
 
 /**
  * Build HTTP headers for pipeline / integration API calls.
  *
  * Resolves the correct authentication header based on the provided config.
- * Prefers bearer tokens for JWT auth, falls back to `X-Cloy-Api-Key` for API keys.
+ * Prefers bearer tokens for JWT auth; uses `X-Cloy-Api-Key` for pipeline keys.
+ * Throws when neither credential is present (fail-closed).
  *
  * @param config - Object containing `apiKey` and/or `bearerToken`
  * @param config.apiKey - A platform pipeline API key (`cloy_live_*` / `cloy_sk_*` / …)
@@ -74,7 +82,9 @@ export function isExtensionToken(token: string): boolean {
  * const headers = resolveAuthHeaders({ apiKey: "cloy_live_..." });
  * // → { "X-Cloy-Api-Key": "cloy_live_..." }
  */
-export function resolveAuthHeaders(config: Pick<CloyAuthConfig, "apiKey" | "bearerToken">): Record<string, string> {
+export function resolveAuthHeaders(
+  config: Partial<Pick<CloyAuthConfig, "apiKey" | "bearerToken">>,
+): Record<string, string> {
   const apiKey = config.apiKey?.trim();
   const bearer = config.bearerToken?.trim();
 

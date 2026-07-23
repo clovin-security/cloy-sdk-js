@@ -5,7 +5,7 @@
  * @module McpSession
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError } from "./errors";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
@@ -18,12 +18,28 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
+/**
+ * Generate a cryptographically random URL-safe token.
+ *
+ * @param bytes - Number of random bytes to encode
+ * @returns URL-safe base64 string
+ * @throws {Error} When Web Crypto API is unavailable
+ */
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
-  (globalThis.crypto || require("crypto").webcrypto).getRandomValues(buf);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Secure random unavailable: Web Crypto API required");
+  }
+  cryptoApi.getRandomValues(buf);
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
+/**
+ * Sleep for the given duration.
+ *
+ * @param ms - Duration in milliseconds
+ */
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -121,10 +137,10 @@ export class McpSessionClient {
    * @throws {Error} When bearerToken is not provided
    */
   constructor(config: CloyAuthConfig) {
-    if (!config.bearerToken) {
+    if (!config.bearerToken?.trim()) {
       throw new Error("McpSessionClient requires bearerToken (JWT)");
     }
-    this.auth = config;
+    this.auth = { ...config, bearerToken: config.bearerToken.trim() };
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }

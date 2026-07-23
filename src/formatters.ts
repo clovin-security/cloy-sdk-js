@@ -37,9 +37,14 @@ const SEVERITY_ORDER: Record<Severity, number> = {
  * const sorted = sortBySeverity(findings);
  */
 export function sortBySeverity(findings: Finding[]): Finding[] {
-  return [...findings].sort(
-    (a, b) => (SEVERITY_ORDER[a.severity] ?? 5) - (SEVERITY_ORDER[b.severity] ?? 5),
-  );
+  return [...findings].sort((a, b) => {
+    const aOrder = SEVERITY_ORDER[a.severity];
+    const bOrder = SEVERITY_ORDER[b.severity];
+    if (aOrder === undefined || bOrder === undefined) {
+      throw new Error(`Unknown severity in findings: ${a.severity}, ${b.severity}`);
+    }
+    return aOrder - bOrder;
+  });
 }
 
 // =============================================================================
@@ -325,7 +330,7 @@ export function toSarif(result: PipelineRunResult): Record<string, unknown> {
   };
 }
 
-function sarifLevel(severity: Severity): string {
+function sarifLevel(severity: Severity): "error" | "warning" | "note" {
   switch (severity) {
     case "critical":
     case "high":
@@ -335,8 +340,10 @@ function sarifLevel(severity: Severity): string {
     case "low":
     case "info":
       return "note";
-    default:
-      return "note";
+    default: {
+      const _exhaustive: never = severity;
+      throw new Error(`Unknown severity for SARIF level: ${String(_exhaustive)}`);
+    }
   }
 }
 

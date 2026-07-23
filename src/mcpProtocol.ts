@@ -13,17 +13,32 @@ const DEFAULT_TIMEOUT = 30_000;
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 const SDK_VERSION = "2.0.0";
 
-const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
+/**
+ * Generate a cryptographically random URL-safe token.
+ *
+ * @param bytes - Number of random bytes to encode
+ * @returns URL-safe base64 string
+ * @throws {Error} When Web Crypto API is unavailable
+ */
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
-  (globalThis.crypto || require("crypto").webcrypto).getRandomValues(buf);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Secure random unavailable: Web Crypto API required");
+  }
+  cryptoApi.getRandomValues(buf);
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
+/**
+ * Sleep for the given duration.
+ *
+ * @param ms - Duration in milliseconds
+ */
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -348,8 +363,10 @@ export class McpProtocolClient {
       try {
         const json = await resp.json();
         message = json?.detail ?? json?.message ?? message;
-      } catch {
-        // ignore parse errors
+      } catch (parseErr: unknown) {
+        if (!(parseErr instanceof SyntaxError) && !(parseErr instanceof TypeError)) {
+          throw parseErr;
+        }
       }
       throw new McpApiError(message, resp.status);
     }
@@ -379,8 +396,16 @@ export class McpProtocolClient {
               }
             }
           }
-        } catch {
-          // stream closed
+        } catch (streamErr: unknown) {
+          const aborted =
+            (streamErr instanceof DOMException && streamErr.name === "AbortError") ||
+            (streamErr instanceof Error && streamErr.name === "AbortError");
+          if (!aborted) {
+            options.onEvent?.({
+              event: "error",
+              data: streamErr instanceof Error ? streamErr.message : String(streamErr),
+            });
+          }
         }
       })();
     }

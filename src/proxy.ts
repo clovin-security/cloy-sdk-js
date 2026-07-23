@@ -1,5 +1,11 @@
 /**
- * @fileoverview Traffic proxy and intercept client.
+ * @fileoverview Traffic proxy and intercept client for browser extensions.
+ *
+ * Responsibilities: ring-buffer capture of HTTP/WS traffic, privacy stripping,
+ * WebSocket flush to `/ws/browser-extension`, finding fan-out.
+ * Boundaries: client-side only — blocking rules are applied by the extension;
+ * does not call REST VPN/SIEM APIs.
+ * System interactions: `WebSocket` → Cloy browser-extension endpoint.
  *
  * @packageDocumentation
  * @module Proxy
@@ -117,6 +123,9 @@ export class ProxyClient {
    * @param config.flushIntervalMs - Flush interval in ms (default: 3000)
    */
   constructor(config: ProxyConfig) {
+    if (!config.mode) {
+      throw new Error("ProxyClient requires mode");
+    }
     this.config = {
       mode: config.mode,
       wsEndpoint: config.wsEndpoint ?? DEFAULT_WS_ENDPOINT,
@@ -148,6 +157,9 @@ export class ProxyClient {
    * proxy.start();
    */
   start(): void {
+    if (!this.config.sessionToken?.trim()) {
+      throw new Error("ProxyClient.start requires sessionToken (extension auth)");
+    }
     this._connectWs();
     this.flushTimer = setInterval(() => this._flush(), this.config.flushIntervalMs);
   }
@@ -463,7 +475,12 @@ export class ProxyClient {
     if (this.wsReady && this.ws) {
       try {
         this.ws.send(JSON.stringify({ type: "mode_change", mode }));
-      } catch (_) { /* ignore send failures */ }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        // eslint-disable-next-line no-console -- SDK has no logger dependency
+        console.error("[cloy-sdk] ProxyClient mode_change send failed:", message);
+        this._emitError(err instanceof Error ? err : new Error(message));
+      }
     }
   }
 
@@ -538,7 +555,7 @@ export class ProxyClient {
         this.wsReady = false;
         this._emitError(new Error("Proxy WebSocket error"));
       });
-    } catch (err) {
+    } catch (err: unknown) {
       this._emitError(err instanceof Error ? err : new Error(String(err)));
       this._scheduleReconnect();
     }
@@ -567,16 +584,28 @@ export class ProxyClient {
         const finding = msg.payload as ProxyFinding;
         this._findings.push(finding);
         for (const h of this.findingHandlers) {
-          try { h(finding); } catch (_) { /* ignore handler errors */ }
+          try {
+            h(finding);
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            // eslint-disable-next-line no-console -- SDK has no logger dependency
+            console.error("[cloy-sdk] ProxyClient finding handler threw:", message);
+          }
         }
-      } else if (msg.type === "ack") {
-        // server acknowledged batch
-      } else if (msg.type === "block") {
-        // mode=block: server says block this request pattern
-        // The browser extension background.js handles the actual blocking
-        // via declarativeNetRequest rules
+      } else if (msg.type === "error") {
+        const detail =
+          typeof msg.payload === "string"
+            ? msg.payload
+            : msg.payload != null
+              ? JSON.stringify(msg.payload)
+              : "server error";
+        this._emitError(new Error(`Proxy server error: ${detail}`));
       }
-    } catch (_) { /* non-JSON messages ignored */ }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      // eslint-disable-next-line no-console -- SDK has no logger dependency
+      console.warn("[cloy-sdk] ProxyClient ignored non-JSON WS message:", message);
+    }
   }
 
   // ===========================================================================
@@ -608,10 +637,13 @@ export class ProxyClient {
     try {
       this.ws.send(payload);
       this.stats.lastFlushAt = new Date().toISOString();
-    } catch (err) {
-      // put events back at front of queue
+    } catch (err: unknown) {
       this.queue.unshift(...batch);
       this.wsReady = false;
+      const message = err instanceof Error ? err.message : String(err);
+      // eslint-disable-next-line no-console -- SDK has no logger dependency
+      console.error("[cloy-sdk] ProxyClient flush send failed; re-queued batch:", message);
+      this._emitError(err instanceof Error ? err : new Error(message));
       this._scheduleReconnect();
     }
   }
@@ -649,8 +681,15 @@ export class ProxyClient {
   }
 
   private _emitError(err: Error): void {
+    this.stats.errors++;
     for (const h of this.errorHandlers) {
-      try { h(err); } catch (_) { /* ignore */ }
+      try {
+        h(err);
+      } catch (handlerErr: unknown) {
+        const message = handlerErr instanceof Error ? handlerErr.message : String(handlerErr);
+        // eslint-disable-next-line no-console -- SDK has no logger dependency
+        console.error("[cloy-sdk] ProxyClient error handler threw:", message);
+      }
     }
   }
 }
@@ -720,7 +759,6 @@ function generateId(): string {
 function sanitizeUrl(url: string): string {
   try {
     const u = new URL(url);
-    // Remove query params that look like auth tokens
     for (const key of Array.from(u.searchParams.keys())) {
       const lower = key.toLowerCase();
       if (
@@ -735,8 +773,11 @@ function sanitizeUrl(url: string): string {
       }
     }
     return u.toString();
-  } catch {
-    return url.slice(0, 2000); // truncate malformed URLs
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    // eslint-disable-next-line no-console -- SDK has no logger dependency
+    console.warn("[cloy-sdk] ProxyClient sanitizeUrl truncated malformed URL:", message);
+    return url.slice(0, 2000);
   }
 }
 

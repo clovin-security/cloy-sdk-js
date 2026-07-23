@@ -68,10 +68,12 @@ export class ExtensionsClient {
    * @throws {Error} When neither bearerToken nor apiKey is provided
    */
   constructor(config: CloyAuthConfig) {
-    if (!config.bearerToken && !config.apiKey) {
+    const bearer = config.bearerToken?.trim();
+    const apiKey = config.apiKey?.trim();
+    if (!bearer && !apiKey) {
       throw new Error("ExtensionsClient requires bearerToken or apiKey");
     }
-    this.bearerToken = config.bearerToken || config.apiKey;
+    this.bearerToken = bearer || apiKey!;
     this.baseUrl = (config.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout || DEFAULT_TIMEOUT;
   }
@@ -82,9 +84,11 @@ export class ExtensionsClient {
    * Call this after a session token refresh to keep the client authenticated.
    *
    * @param token - The new bearer token
+   * @throws {Error} When token is empty
    */
   setToken(token: string): void {
-    this.bearerToken = token;
+    if (!token?.trim()) throw new Error("ExtensionsClient requires a non-empty token");
+    this.bearerToken = token.trim();
   }
 
   /**
@@ -137,9 +141,9 @@ export class ExtensionsClient {
           body: body ? JSON.stringify(body) : undefined,
           signal: controller.signal,
         });
-      } catch (e) {
+      } catch (err: unknown) {
         clearTimeout(timer);
-        throw e;
+        throw err instanceof Error ? err : new Error(String(err));
       } finally {
         clearTimeout(timer);
       }
@@ -1250,7 +1254,11 @@ export class ExtensionsApiError extends Error {
 
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
-  (globalThis.crypto || require("crypto").webcrypto).getRandomValues(buf);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Secure random unavailable: Web Crypto API required");
+  }
+  cryptoApi.getRandomValues(buf);
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 

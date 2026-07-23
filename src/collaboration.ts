@@ -1,11 +1,20 @@
 /**
- * @fileoverview Enterprise collaboration connectors client.
+ * @fileoverview Enterprise collaboration connectors client
+ * (`/api/v1/integrations/collaboration`).
+ *
+ * Responsibilities: list/get connectors, save/remove credentials, connectivity
+ * test, scan trigger/history, and aggregate health for messaging/ticketing
+ * platforms (Slack, Teams, Jira, PagerDuty, ServiceNow, …).
+ * Boundaries: does not own SIEM or enterprise-infra clients. Auth is fail-closed
+ * via `auth.resolveAuthHeaders` (API key or JWT).
+ * System interactions: `fetch` → Cloy API; typed errors via
+ * {@link CollaborationApiError} / {@link CloyApiError}.
  *
  * @packageDocumentation
  * @module Collaboration
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError, SDK_VERSION } from "./client";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
@@ -99,7 +108,7 @@ export class CollaborationClient {
    * @throws {Error} When neither apiKey nor bearerToken is provided
    */
   constructor(config: CloyAuthConfig) {
-    if (!config.apiKey && !config.bearerToken) {
+    if (!config.apiKey?.trim() && !config.bearerToken?.trim()) {
       throw new Error("apiKey or bearerToken is required");
     }
     this.auth = config;
@@ -111,9 +120,12 @@ export class CollaborationClient {
    * Update the bearer token used for API requests.
    *
    * @param token - The new bearer token
+   * @throws {Error} When token is empty or whitespace-only
    */
   setToken(token: string): void {
-    this.auth = { ...this.auth, bearerToken: token };
+    const next = token?.trim();
+    if (!next) throw new Error("bearerToken is required");
+    this.auth = { ...this.auth, bearerToken: next };
   }
 
   private async request<T>(
@@ -135,15 +147,26 @@ export class CollaborationClient {
         headers: {
           ...resolveAuthHeaders(this.auth),
           "Content-Type": "application/json",
-          "User-Agent": "@cloy/sdk/2.0.0",
+          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
-      const json = await resp.json();
+      let json: Record<string, unknown>;
+      try {
+        json = (await resp.json()) as Record<string, unknown>;
+      } catch (err: unknown) {
+        const reason = err instanceof Error ? err.message : String(err);
+        // eslint-disable-next-line no-console -- SDK has no logger dependency
+        console.error(`[cloy-sdk] CollaborationClient: failed to parse response for ${method} ${path}:`, reason);
+        throw new CollaborationApiError(
+          `Invalid JSON response (${resp.status}): ${reason}`,
+          resp.status,
+        );
+      }
       if (!resp.ok) {
         throw new CollaborationApiError(
-          json?.detail ?? json?.message ?? resp.statusText,
+          String(json?.detail ?? json?.message ?? resp.statusText),
           resp.status,
           json,
         );
@@ -153,10 +176,6 @@ export class CollaborationClient {
       clearTimeout(timer);
     }
   }
-
-  // ===========================================================================
-  // CONNECTORS
-  // ===========================================================================
 
   /**
    * List all available collaboration connectors.

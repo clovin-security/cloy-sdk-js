@@ -2,11 +2,15 @@
 
 Shared TypeScript client for all Cloy plugins and integrations.
 
+**SSOT location:** `CLOVIN/CLOY/plugin-zone/cloy-sdk-js`  
+(Legacy umbrella `plugin-zone/cloy-sdk/` was removed — do not recreate it.)
+
 ## Installation
 
 ```bash
 npm install @cloy/sdk
-# Monorepo: "file:../../../sdk/sdk-js"
+# Monorepo (from cloy-plugins/integrations/*/*/):
+#   "@cloy/sdk": "file:../../../../cloy-sdk-js"
 ```
 
 ## Quick start
@@ -43,12 +47,12 @@ const tools = await mcp.listTools();
 - **`CloyClient`** — Pipeline API (`/api/v1/pipeline/*`)
 - **`McpProtocolClient`** — MCP JSON-RPC with `cloy_mcp_*` tokens
 - **`ExtensionsClient`** — IDE extension sessions
-- **`CollaborationClient`**, **`SiemClient`**, **`WebhooksClient`**, **`McpClient`**
+- **`CollaborationClient`**, **`EnterpriseInfraClient`**, **`SiemClient`**, **`WebhooksClient`**, **`McpClient`**
 - **`normalizePipelineRunRequest`**, **`resolveAuthHeaders`**, Express **`middleware`**
 
-See [CONNECTIONS.md](../CONNECTIONS.md) for the full credential and webhook matrix.
+See [SDK-CONNECTIONS.md](../../../00-A-DOCS/MODULES/APP/PLUGINS/SDK-CONNECTIONS.md) for the credential and webhook matrix.
 
-Full reference: [TypeScript SDK Guide](../docs/TYPESCRIPT-SDK.md)
+Full reference: [TYPESCRIPT-SDK.md](../../../00-A-DOCS/MODULES/APP/PLUGINS/TYPESCRIPT-SDK.md)
 
 ## Development
 

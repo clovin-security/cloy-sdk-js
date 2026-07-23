@@ -6,7 +6,8 @@
  */
 
 // Pipeline API
-export { CloyClient, CloyApiError, SDK_VERSION, SdkEvent, SdkEventHandler } from "./client";
+export { CloyClient, SDK_VERSION, SdkEvent, SdkEventHandler } from "./client";
+export { CloyApiError } from "./errors";
 export {
   resolveAuthHeaders,
   resolveMcpAuthHeaders,
@@ -43,18 +44,23 @@ export type { FindingRoute, CreateFindingRouteRequest } from "./findingRoutes";
 export { WebhooksClient, WebhooksApiError } from "./webhooks";
 export type { Webhook, WebhookEvent } from "./webhooks";
 
-// MCP Servers + MCP Protocol
-export { McpClient, McpProtocolClient, McpApiError } from "./mcp";
+// MCP Servers
+export { McpClient } from "./mcp";
 export type {
   McpServerInfo,
   McpConnection,
   McpServerConnectRequest,
+} from "./mcp";
+
+// MCP Protocol
+export { McpProtocolClient, McpApiError } from "./mcpProtocol";
+export type {
   McpToolDefinition,
   McpProtocolInfo,
   McpResourceDefinition,
   McpResourceContents,
   McpSseSubscribeOptions,
-} from "./mcp";
+} from "./mcpProtocol";
 
 // MCP Tokens
 export { McpTokensClient, McpTokensApiError } from "./mcpTokens";
@@ -137,7 +143,6 @@ export type {
   PersonaType,
   // Pipeline
   RunStatus,
-  RunType,
   ScanType,
   PipelineRunType,
   Severity,

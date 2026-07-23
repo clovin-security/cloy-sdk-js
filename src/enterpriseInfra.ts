@@ -1,11 +1,20 @@
 /**
- * @fileoverview Enterprise infrastructure connectors client.
+ * @fileoverview Enterprise infrastructure connectors client
+ * (`/api/v1/integrations/enterprise-infra`).
+ *
+ * Responsibilities: catalog, credential save/remove, connectivity test, scan
+ * trigger/history, and aggregate health for cloud/identity/CI/CD connectors.
+ * Boundaries: does not store secrets locally — credentials are POSTed to the
+ * API (encrypted per tenant server-side). Auth is JWT bearer only (fail-closed).
+ * System interactions: `fetch` → Cloy API; auth headers via `auth.resolveAuthHeaders`;
+ * errors via {@link EnterpriseInfraApiError} / {@link CloyApiError}.
  *
  * @packageDocumentation
  * @module EnterpriseInfra
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError, SDK_VERSION } from "./client";
+import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
@@ -88,7 +97,7 @@ export class EnterpriseInfraApiError extends CloyApiError {}
  * ```
  */
 export class EnterpriseInfraClient {
-  private readonly token: string;
+  private token: string;
   private readonly baseUrl: string;
   private readonly timeout: number;
 
@@ -106,8 +115,9 @@ export class EnterpriseInfraClient {
     baseUrl?: string;
     timeout?: number;
   }) {
-    if (!config.bearerToken) throw new Error("Bearer token is required");
-    this.token = config.bearerToken;
+    const token = config.bearerToken?.trim();
+    if (!token) throw new Error("Bearer token is required");
+    this.token = token;
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }
@@ -116,9 +126,12 @@ export class EnterpriseInfraClient {
    * Update the bearer token used for API requests.
    *
    * @param token - The new bearer token
+   * @throws {Error} When token is empty or whitespace-only
    */
   setToken(token: string): void {
-    (this as unknown as { token: string }).token = token;
+    const next = token?.trim();
+    if (!next) throw new Error("Bearer token is required");
+    this.token = next;
   }
 
   private async request<T>(
@@ -138,17 +151,28 @@ export class EnterpriseInfraClient {
       const resp = await fetch(url, {
         method,
         headers: {
-          Authorization: `Bearer ${this.token}`,
+          ...resolveAuthHeaders({ bearerToken: this.token }),
           "Content-Type": "application/json",
-          "User-Agent": "@cloy/sdk/2.0.0",
+          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
-      const json = await resp.json();
+      let json: Record<string, unknown>;
+      try {
+        json = (await resp.json()) as Record<string, unknown>;
+      } catch (err: unknown) {
+        const reason = err instanceof Error ? err.message : String(err);
+        // eslint-disable-next-line no-console -- SDK has no logger dependency
+        console.error(`[cloy-sdk] EnterpriseInfraClient: failed to parse response for ${method} ${path}:`, reason);
+        throw new EnterpriseInfraApiError(
+          `Invalid JSON response (${resp.status}): ${reason}`,
+          resp.status,
+        );
+      }
       if (!resp.ok) {
         throw new EnterpriseInfraApiError(
-          json?.detail ?? json?.message ?? resp.statusText,
+          String(json?.detail ?? json?.message ?? resp.statusText),
           resp.status,
           json,
         );
@@ -158,10 +182,6 @@ export class EnterpriseInfraClient {
       clearTimeout(timer);
     }
   }
-
-  // ===========================================================================
-  // CATALOG
-  // ===========================================================================
 
   /**
    * List all infrastructure integration categories.
@@ -203,10 +223,6 @@ export class EnterpriseInfraClient {
     return this.request("GET", `/connectors/${connectorId}`);
   }
 
-  // ===========================================================================
-  // CONFIGURATION
-  // ===========================================================================
-
   /**
    * Save or update credentials for an infrastructure connector.
    *
@@ -233,10 +249,6 @@ export class EnterpriseInfraClient {
   async removeConnector(connectorId: string): Promise<void> {
     await this.request("DELETE", `/connectors/${connectorId}`);
   }
-
-  // ===========================================================================
-  // TESTING + SCANNING
-  // ===========================================================================
 
   /**
    * Test connectivity and authentication for a configured connector.

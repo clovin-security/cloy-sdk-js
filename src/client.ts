@@ -1,5 +1,12 @@
 /**
- * @fileoverview Core HTTP client for the Cloy Pipeline API.
+ * @fileoverview Core HTTP client for the Cloy Pipeline API (`/api/v1/pipeline/*`).
+ *
+ * Responsibilities: authenticated pipeline HTTP I/O, retry/idempotency, SSE and
+ * polling wait helpers, run/findings/webhook/persona/metrics surface.
+ * Boundaries: does not own MCP, extensions, SIEM, or key-management clients —
+ * those live in sibling modules and share {@link resolveAuthHeaders}.
+ * System interactions: `fetch` → Cloy API; auth via `auth.ts`; typed errors via
+ * `errors.ts`; request normalization via `pipeline.ts`.
  *
  * @packageDocumentation
  * @module Client
@@ -165,7 +172,17 @@ export class CloyClient {
   }
 
   private _emit(event: SdkEvent, data: unknown): void {
-    this._eventHandlers.get(event)?.forEach(h => { try { h({ type: event, data }); } catch {} });
+    const handlers = this._eventHandlers.get(event);
+    if (!handlers) return;
+    for (const h of handlers) {
+      try {
+        h({ type: event, data });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        // eslint-disable-next-line no-console -- SDK has no logger dependency; surface handler faults
+        console.error(`[cloy-sdk] SdkEventHandler for "${event}" threw:`, message);
+      }
+    }
   }
 
   // ===========================================================================
@@ -215,9 +232,9 @@ export class CloyClient {
           body: body ? JSON.stringify(body) : undefined,
           signal: controller.signal,
         });
-      } catch (e) {
+      } catch (err: unknown) {
         clearTimeout(timer);
-        throw e;
+        throw err instanceof Error ? err : new Error(String(err));
       } finally {
         clearTimeout(timer);
       }
@@ -284,7 +301,12 @@ export class CloyClient {
    */
   async startRun(req: PipelineRunRequest): Promise<PipelineRunResponse> {
     if (req.target && typeof req.target === 'string') {
-      try { new URL(req.target); } catch { throw new Error(`Invalid target URL: ${req.target}`); }
+      try {
+        new URL(req.target);
+      } catch (urlErr: unknown) {
+        if (!(urlErr instanceof TypeError)) throw urlErr;
+        throw new Error(`Invalid target URL: ${req.target}`);
+      }
       const hostname = new URL(req.target).hostname.toLowerCase();
       if (['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname) ||
           /^10\./.test(hostname) || /^192\.168\./.test(hostname) ||
@@ -411,11 +433,12 @@ export class CloyClient {
   // ===========================================================================
 
   /**
-   * Start a pipeline run and poll until completion.
+   * Start a pipeline run and wait until completion.
    *
-   * Tries SSE-based event streaming first for real-time updates, then
-   * falls back to adaptive polling if the stream is unavailable.
-   * Returns the full run results including all findings.
+   * Prefers SSE event streaming; if the stream is unavailable (connect/read
+   * failure), emits a `retry` event and continues via adaptive polling.
+   * Terminal run failures from SSE (`failed` / `cancelled` / `timeout`) are
+   * re-thrown — they are never converted into a polling "success" path.
    *
    * @param req - The pipeline run parameters
    * @param onProgress - Optional callback invoked with status updates during the run
@@ -437,7 +460,19 @@ export class CloyClient {
 
     try {
       return await this.waitRunViaEvents(runId, onProgress);
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof CloyApiError && /ended with status:/i.test(err.message)) {
+        throw err;
+      }
+      const reason = err instanceof Error ? err.message : String(err);
+      this._emit("retry", {
+        method: "GET",
+        path: `/runs/${runId}/events`,
+        reason: "sse_unavailable",
+        error: reason,
+      });
+      // eslint-disable-next-line no-console -- SDK has no logger dependency
+      console.warn(`[cloy-sdk] SSE wait failed for run ${runId}; continuing via polling:`, reason);
       return await this.waitRunViaPolling(runId, onProgress);
     }
   }
@@ -446,7 +481,9 @@ export class CloyClient {
    * Wait for a run to complete using SSE event streaming.
    *
    * Connects to the `/runs/{id}/events` SSE endpoint for real-time
-   * status updates. Falls back to conventional polling on failure.
+   * status updates. Callers that want polling on transport failure should
+   * use {@link runAndWait}, which logs and continues via polling only for
+   * non-terminal stream errors.
    *
    * @param runId - The ID of the pipeline run
    * @param onProgress - Optional callback invoked with each status event
@@ -513,8 +550,8 @@ export class CloyClient {
    * Wait for a run to complete using adaptive polling.
    *
    * Polls the run status endpoint with an adaptive interval that
-   * increases while the run is in progress. Used as a fallback
-   * when SSE event streaming is unavailable.
+   * increases while the run is in progress. Also used by {@link runAndWait}
+   * when SSE is unavailable (after emitting a `retry` event).
    *
    * @param runId - The ID of the pipeline run
    * @param onProgress - Optional callback invoked with each poll result

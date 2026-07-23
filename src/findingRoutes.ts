@@ -5,10 +5,11 @@
  * @module FindingRoutes
  */
 
-import { CloyApiError } from "./client";
+import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
+const SDK_VERSION = "2.0.0";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -96,7 +97,7 @@ export class FindingRoutesApiError extends CloyApiError {}
  * ```
  */
 export class FindingRoutesClient {
-  private readonly token: string;
+  private token: string;
   private readonly baseUrl: string;
   private readonly timeout: number;
   private readonly onRequest?: (method: string, path: string, headers: Record<string, string>) => void;
@@ -121,8 +122,8 @@ export class FindingRoutesClient {
     onRequest?: (method: string, path: string, headers: Record<string, string>) => void;
     onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   }) {
-    if (!config.bearerToken) throw new Error("Bearer token is required");
-    this.token = config.bearerToken;
+    if (!config.bearerToken?.trim()) throw new Error("Bearer token is required");
+    this.token = config.bearerToken.trim();
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
     this.onRequest = config.onRequest;
@@ -133,9 +134,11 @@ export class FindingRoutesClient {
    * Update the bearer token used for API requests.
    *
    * @param token - The new bearer token
+   * @throws {Error} When token is empty
    */
   setToken(token: string): void {
-    (this as unknown as { token: string }).token = token;
+    if (!token?.trim()) throw new Error("Bearer token is required");
+    this.token = token.trim();
   }
 
   /**
@@ -162,7 +165,7 @@ export class FindingRoutesClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
       "Content-Type": "application/json",
-      "User-Agent": "@cloy/sdk/2.0.0",
+      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
@@ -315,7 +318,11 @@ export class FindingRoutesClient {
 
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
-  (globalThis.crypto || require("crypto").webcrypto).getRandomValues(buf);
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Secure random unavailable: Web Crypto API required");
+  }
+  cryptoApi.getRandomValues(buf);
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
