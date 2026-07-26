@@ -55,7 +55,7 @@ const RETRY_BASE_DELAY_MS = 1_000;
 export class ExtensionsClient {
   private readonly baseUrl: string;
   private readonly timeout: number;
-  private readonly auth: Pick<CloyAuthConfig, "apiKey" | "bearerToken">;
+  private auth: Pick<CloyAuthConfig, "apiKey" | "bearerToken">;
   private _lastRequestId = "";
 
   /**
