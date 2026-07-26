@@ -16,7 +16,7 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "2.0.0";
+const SDK_VERSION = "2.0.1";
 
 /** Connection status and capabilities for a SIEM platform. */
 export interface SiemStatus {

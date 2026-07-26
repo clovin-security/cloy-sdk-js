@@ -41,7 +41,7 @@ const POLL_INTERVAL = 5_000;
 const POLL_INTERVAL_MIN = 1_000;
 const POLL_INTERVAL_MAX = 5_000;
 const MAX_POLL_DURATION = 1_800_000; // 30 min
-export const SDK_VERSION = "2.0.0";
+export const SDK_VERSION = "2.0.1";
 
 export type SdkEvent = "request" | "response" | "error" | "retry" | "rateLimited";
 export type SdkEventHandler = (event: { type: SdkEvent; data: unknown }) => void;

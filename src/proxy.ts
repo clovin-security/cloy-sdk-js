@@ -438,7 +438,7 @@ export class ProxyClient {
     return {
       log: {
         version: "1.2",
-        creator: { name: "@cloy/sdk ProxyClient", version: "2.0.0" },
+        creator: { name: "@cloy/sdk ProxyClient", version: "1.0.0" },
         entries,
       },
     };

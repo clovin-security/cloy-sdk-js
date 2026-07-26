@@ -16,10 +16,11 @@ import type {
   ExtensionAgentRunStatus,
   SecurityIncidentReport,
 } from "./types";
+import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "2.0.0";
+const SDK_VERSION = "2.0.1";
 
 const BASE_PATH = "/api/v1/integrations/extensions";
 
@@ -46,7 +47,7 @@ const RETRY_BASE_DELAY_MS = 1_000;
  * const session = await ext.createSession({
  *   platform: "vscode",
  *   platformVersion: "1.85.0",
- *   extensionVersion: "2.0.0",
+ *   extensionVersion: "2.0.1",
  *   machineId: "m1-abc123"
  * });
  * ```
@@ -54,7 +55,7 @@ const RETRY_BASE_DELAY_MS = 1_000;
 export class ExtensionsClient {
   private readonly baseUrl: string;
   private readonly timeout: number;
-  private bearerToken: string;
+  private readonly auth: Pick<CloyAuthConfig, "apiKey" | "bearerToken">;
   private _lastRequestId = "";
 
   /**
@@ -73,7 +74,10 @@ export class ExtensionsClient {
     if (!bearer && !apiKey) {
       throw new Error("ExtensionsClient requires bearerToken or apiKey");
     }
-    this.bearerToken = bearer || apiKey!;
+    this.auth = {
+      bearerToken: bearer || undefined,
+      apiKey: apiKey || undefined,
+    };
     this.baseUrl = (config.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout || DEFAULT_TIMEOUT;
   }
@@ -88,7 +92,7 @@ export class ExtensionsClient {
    */
   setToken(token: string): void {
     if (!token?.trim()) throw new Error("ExtensionsClient requires a non-empty token");
-    this.bearerToken = token.trim();
+    this.auth = { bearerToken: token.trim(), apiKey: undefined };
   }
 
   /**
@@ -117,7 +121,7 @@ export class ExtensionsClient {
     }
 
     const headers: Record<string, string> = {
-      "Authorization": `Bearer ${this.bearerToken}`,
+      ...resolveAuthHeaders(this.auth),
       "Content-Type": "application/json",
       "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
       "X-Cloy-Request-Id": randomToken(16),
@@ -200,7 +204,7 @@ export class ExtensionsClient {
    * const session = await ext.createSession({
    *   platform: "vscode",
    *   platformVersion: "1.85.0",
-   *   extensionVersion: "2.0.0",
+   *   extensionVersion: "2.0.1",
    *   machineId: "m1-abc123"
    * });
    */
@@ -388,7 +392,7 @@ export class ExtensionsClient {
       ack: boolean;
       serverTime: string;
       nextHeartbeatSeconds: number;
-    }>("POST", `/sessions/${req.sessionId}/heartbeat`, req);
+    }>("POST", "/heartbeat", req);
     return resp.data;
   }
 
@@ -1016,7 +1020,7 @@ export class ExtensionsClient {
    * @example
    * const { agentId } = await ext.registerCliAgent({
    *   machineId: "m1-abc",
-   *   cliVersion: "2.0.0"
+   *   cliVersion: "1.0.0"
    * });
    */
   async registerCliAgent(req: {

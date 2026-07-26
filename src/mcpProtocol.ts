@@ -11,7 +11,7 @@ import { resolveMcpAuthHeaders } from "./auth";
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
 const MCP_PROTOCOL_VERSION = "2024-11-05";
-const SDK_VERSION = "2.0.0";
+const SDK_VERSION = "2.0.1";
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
