@@ -83,6 +83,17 @@ export type {
   UpdateApiKeyRequest,
 } from "./apiKeys";
 
+// Gateway — client gateway for provider proxy mode
+export { ClientGateway, GatewayApiError } from "./gateway";
+export type {
+  PolicyBundle,
+  RegisterResponse,
+  ClientEvent,
+  UploadEventsResponse,
+  HeartbeatResponse,
+  ClientGatewayOptions,
+} from "./gateway";
+
 // MCP Session snapshots
 export { McpSessionClient, McpSessionApiError } from "./mcpSession";
 export type {
