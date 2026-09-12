@@ -123,6 +123,19 @@ export type {
 
 // Enterprise Infrastructure Connectors
 export { EnterpriseInfraClient, EnterpriseInfraApiError } from "./enterpriseInfra";
+
+// RASP — thin remote sensor transport (register / telemetry / evaluate)
+export { RaspSensorClient, RaspApiError } from "./rasp";
+export type {
+  RaspMode,
+  RaspLanguage,
+  RaspRegisterRequest,
+  RaspRegisterResponse,
+  RaspEvent,
+  RaspTelemetryRequest,
+  RaspEvaluateToolCallRequest,
+  RaspEvaluateDecision,
+} from "./rasp";
 export type {
   InfraConnector,
   InfraConnectorStatus,
