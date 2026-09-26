@@ -4,7 +4,7 @@
  * @module gateway
  */
 
-export { ClientGateway, GatewayApiError } from './clientGateway';
+export { ClientGateway, GatewayApiError, enrichClientEvent } from './clientGateway';
 export type {
   PolicyBundle,
   RegisterResponse,

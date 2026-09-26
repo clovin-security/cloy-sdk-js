@@ -1,20 +1,34 @@
 /**
  * @fileoverview Vitest configuration for `@cloy/sdk` unit tests.
  *
- * Responsibilities: node test environment and include glob for
- * `src/__tests__` unit specs. Boundaries: test runner only — not
- * consumed by the published package.
+ * Specs live in the test hub (`cloy-backend-tests/frontend-tests/sdk/`) and
+ * import sources via the `@cloy-sdk-src` alias. Runner deps stay in this
+ * package so `npm test` works from `plugin-zone/cloy-sdk-js`.
  *
  * @packageDocumentation
  * @module VitestConfig
  */
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const hubFrontendTests = path.resolve(
+  __dirname,
+  "../../cloy-backend-tests/frontend-tests",
+);
+
 export default defineConfig({
+  root: hubFrontendTests,
   test: {
     globals: true,
     environment: "node",
-    include: ["src/__tests__/**/*.test.ts"],
+    include: ["sdk/**/*.test.ts"],
+  },
+  resolve: {
+    alias: {
+      "@cloy-sdk-src": path.resolve(__dirname, "src"),
+    },
   },
 });

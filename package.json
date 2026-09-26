@@ -8,7 +8,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "lint": "eslint src/",
-    "test": "vitest run --config ../../../cloy-backend-tests/frontend-tests/vitest.sdk.config.ts",
+    "test": "vitest run",
     "prepublishOnly": "npm run test && npm run build"
   },
   "files": [

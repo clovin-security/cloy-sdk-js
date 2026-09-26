@@ -84,7 +84,7 @@ export type {
 } from "./apiKeys";
 
 // Gateway — client gateway for provider proxy mode
-export { ClientGateway, GatewayApiError } from "./gateway";
+export { ClientGateway, GatewayApiError, enrichClientEvent } from "./gateway";
 export type {
   PolicyBundle,
   RegisterResponse,
@@ -93,6 +93,27 @@ export type {
   HeartbeatResponse,
   ClientGatewayOptions,
 } from "./gateway";
+
+// Modular entitlements (gateway / genai_session_dlp / rasp)
+export {
+  ENTITLEMENT_MODULES,
+  normalizeEntitlementModule,
+  extractMissingModule,
+  sanitizeEntitlementDetail,
+  formatMissingModuleMessage,
+  formatMonitorOnlyMessage,
+  formatEntitlementHttpError,
+} from "./entitlements";
+export type { EntitlementModule } from "./entitlements";
+
+// Gateway/proxy identity headers (RB-9 residual)
+export {
+  PROXY_IDENTITY_SCOPE,
+  PROXY_IDENTITY_REQUEST_SCHEMA,
+  buildProxyIdentityHeaders,
+  mergeProxyIdentityHeaders,
+} from "./proxyIdentity";
+export type { ProxyIdentityInput } from "./proxyIdentity";
 
 // MCP Session snapshots
 export { McpSessionClient, McpSessionApiError } from "./mcpSession";
@@ -125,16 +146,18 @@ export type {
 export { EnterpriseInfraClient, EnterpriseInfraApiError } from "./enterpriseInfra";
 
 // RASP — thin remote sensor transport (register / telemetry / evaluate)
-export { RaspSensorClient, RaspApiError } from "./rasp";
+export { RaspSensorClient, RaspApiError, buildDlpRaspEvent } from "./rasp";
 export type {
   RaspMode,
   RaspLanguage,
+  RaspAction,
   RaspRegisterRequest,
   RaspRegisterResponse,
   RaspEvent,
   RaspTelemetryRequest,
   RaspEvaluateToolCallRequest,
   RaspEvaluateDecision,
+  DlpVerdictInput,
 } from "./rasp";
 export type {
   InfraConnector,
