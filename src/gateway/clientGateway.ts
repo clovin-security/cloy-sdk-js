@@ -3,8 +3,10 @@
  *
  * Provides the `ClientGateway` class for SDK proxy mode: provider base URL
  * override, tenant JWT auth for control-plane APIs, policy sync with TTL cache,
- * event batching, identity-header injection on proxy calls, and fail-closed
- * behavior when the backend is unreachable.
+ * event batching with an offline re-queue, a background heartbeat/policy-sync
+ * loop, a local DLP hook on outbound prompt payloads, identity-header
+ * injection on proxy calls, and fail-closed behavior when the backend is
+ * unreachable.
  *
  * DLP block/warn/redact events uploaded via {@link uploadEvents} are forwarded
  * by the backend into `rasp_events` (`data_exfiltration`) — clients must emit
@@ -58,6 +60,136 @@ const STATUS_HINTS: Record<number, string> = {
   409: 'Conflict — resource state conflict',
   422: 'Unprocessable entity — check session_id and request schema',
 };
+
+// ── Local prompt DLP scan (stdlib RegExp only — dependency-free) ───────────
+// Findings never carry the matched value — type/subtype/spans only, matching
+// the backend sanitizer contract. Confidence mirrors the browser extension
+// scanner: >= 0.9 block-eligible, >= 0.7 warn, else allow.
+const DLP_SCAN_MAX_CHARS = 20_000;
+const DLP_MAX_FINDINGS = 50;
+
+interface DlpPattern {
+  type: string;
+  subtype: string;
+  confidence: number;
+  pattern: RegExp;
+}
+
+const DLP_PATTERNS: DlpPattern[] = [
+  { type: 'secret', subtype: 'private_key', confidence: 0.99, pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
+  { type: 'secret', subtype: 'cloud_access_key', confidence: 0.98, pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  {
+    type: 'credential',
+    subtype: 'jwt_token',
+    confidence: 0.92,
+    pattern: /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  },
+  {
+    type: 'secret',
+    subtype: 'connection_string',
+    confidence: 0.9,
+    pattern: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]{10,}:[^\s]{10,}@/gi,
+  },
+  {
+    type: 'financial',
+    subtype: 'credit_card',
+    confidence: 0.92,
+    pattern: /\b(?:4\d{3}|5[1-5]\d{2})[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g,
+  },
+  { type: 'financial', subtype: 'credit_card', confidence: 0.92, pattern: /\b3[47]\d{2}[\s-]?\d{6}[\s-]?\d{5}\b/g },
+  { type: 'pii', subtype: 'ssn', confidence: 0.95, pattern: /\b\d{3}-\d{2}-\d{4}\b/g },
+  { type: 'credential', subtype: 'bearer_token', confidence: 0.85, pattern: /[Bb]earer\s+[A-Za-z0-9\-_.=]{20,}/g },
+  {
+    type: 'api_key',
+    subtype: 'generic',
+    confidence: 0.8,
+    pattern: /\b(?:api[_-]?key|apikey|token|secret)["']?\s*[:=]\s*["']?[A-Za-z0-9_\-]{20,}/gi,
+  },
+  {
+    type: 'credential',
+    subtype: 'password',
+    confidence: 0.75,
+    pattern: /\b(?:password|passwd|pwd)["']?\s*[:=]\s*["']?[^\s'"<>]{8,}/gi,
+  },
+  { type: 'pii', subtype: 'email', confidence: 0.7, pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
+];
+
+// Provider slugs are interpolated into proxy URLs — a path-traversal or
+// scheme-bearing value must never reach URL construction (SSRF hardening).
+const PROVIDER_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+// Provider route slugs served by /gateway/proxy/v1/{provider}.
+const KNOWN_PROXY_PROVIDERS: string[] = [
+  'openai',
+  'anthropic',
+  'google',
+  'deepinfra',
+  'groq',
+  'mistral',
+  'cohere',
+];
+
+// Upload statuses worth an offline re-queue: transport failure (0), request
+// timeout (408), throttling (429), and any server-side 5xx. Permanent
+// rejections (401/403/404/422) surface to the caller instead of looping.
+const RETRYABLE_UPLOAD_STATUS = new Set([0, 408, 429]);
+
+export interface PromptScanFinding {
+  type: string;
+  subtype: string;
+  confidence: number;
+  severity: string;
+  index: number;
+  length: number;
+}
+
+export interface PromptScanResult {
+  decision: 'allow' | 'warn' | 'block' | 'redact';
+  /** Raw pre-enforcement verdict from the pattern table. */
+  verdict: 'allow' | 'warn' | 'block';
+  risk: 'high' | 'medium' | 'low';
+  mode: 'block' | 'monitor';
+  findings: PromptScanFinding[];
+  /** Present for string payloads with a warn/block verdict. */
+  redacted_text?: string;
+}
+
+function dlpSeverity(confidence: number): string {
+  if (confidence >= 0.9) return 'critical';
+  if (confidence >= 0.7) return 'high';
+  return 'medium';
+}
+
+function scanDlpText(text: string): { findings: PromptScanFinding[]; redacted: string } {
+  const window = text.slice(0, DLP_SCAN_MAX_CHARS);
+  const findings: PromptScanFinding[] = [];
+  for (const { type, subtype, confidence, pattern } of DLP_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of window.matchAll(pattern)) {
+      findings.push({
+        type,
+        subtype,
+        confidence,
+        severity: dlpSeverity(confidence),
+        index: match.index ?? 0,
+        length: match[0].length,
+      });
+      if (findings.length >= DLP_MAX_FINDINGS) break;
+    }
+    if (findings.length >= DLP_MAX_FINDINGS) break;
+  }
+  let redacted = window;
+  for (const finding of [...findings].sort((a, b) => b.index - a.index)) {
+    const start = finding.index;
+    redacted =
+      redacted.slice(0, start) + `[REDACTED:${finding.subtype}]` + redacted.slice(start + finding.length);
+  }
+  return { findings, redacted };
+}
+
+function dlpWorstConfidence(findings: PromptScanFinding[]): number {
+  return findings.reduce((worst, f) => Math.max(worst, f.confidence), 0);
+}
 
 export interface PolicyBundle {
   policies: unknown[];
@@ -182,6 +314,7 @@ export class ClientGateway {
   /** Fail-closed: only true when backend returns entitled:true. */
   private entitled = false;
   private identity: ProxyIdentityInput | null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: ClientGatewayOptions = {}) {
     this.baseUrl = (
@@ -277,7 +410,24 @@ export class ClientGateway {
   }
 
   getProxyBaseUrl(provider: string): string {
-    return `${this.baseUrl}/gateway/proxy/v1/${provider}`;
+    const slug = String(provider || '').trim().toLowerCase();
+    if (!PROVIDER_SLUG_RE.test(slug)) {
+      throw new GatewayApiError(`Invalid provider slug: ${provider}`, 422);
+    }
+    return `${this.baseUrl}/gateway/proxy/v1/${slug}`;
+  }
+
+  /**
+   * AI SDK base-URL overrides that route through the gateway proxy
+   * (base-URL override mode — the alternative to HTTP(S)_PROXY routing).
+   */
+  getProviderOverrides(providers?: string[]): Record<string, string> {
+    const names = providers && providers.length ? providers : KNOWN_PROXY_PROVIDERS;
+    const overrides: Record<string, string> = {};
+    for (const name of names) {
+      overrides[name] = this.getProxyBaseUrl(name);
+    }
+    return overrides;
   }
 
   isPolicyStale(): boolean {
@@ -293,6 +443,149 @@ export class ClientGateway {
   checkModelAllowlist(_provider: string, model: string): boolean {
     if (this.modelAllowlist.length === 0) return true;
     return this.modelAllowlist.includes(model);
+  }
+
+  /**
+   * Strictest enabled policy mode for one action type from the cached
+   * bundle: "block" when any matching enabled policy enforces block,
+   * "monitor" when matching policies are monitor/audit only, null when
+   * nothing matches.
+   */
+  private policyModeForAction(
+    policy: PolicyBundle,
+    actionType: string,
+  ): 'block' | 'monitor' | null {
+    const modes: string[] = [];
+    for (const row of policy.policies || []) {
+      if (!row || typeof row !== 'object') continue;
+      const record = row as Record<string, unknown>;
+      if (!record.enabled) continue;
+      if (String(record.type || '').trim().toLowerCase() !== actionType.trim().toLowerCase()) {
+        continue;
+      }
+      modes.push(String(record.mode || '').trim().toLowerCase());
+    }
+    if (modes.some((m) => m === 'block')) return 'block';
+    if (modes.some((m) => m === 'monitor' || m === 'audit')) return 'monitor';
+    return null;
+  }
+
+  /**
+   * Resolve the enforcement decision for an action — fail-closed offline.
+   * Fresh policy: strictest matching enabled mode wins. Stale/missing
+   * policy (backend unreachable): HIGH-risk actions fail closed to block,
+   * everything else stays monitor.
+   */
+  async evaluateAction(actionType: string, riskLevel = 'medium'): Promise<'block' | 'monitor'> {
+    if (this.isPolicyStale()) {
+      try {
+        await this.getPolicy();
+      } catch {
+        // Offline — the stale/missing cache drives the fallback below.
+      }
+    }
+    const cached = this.getCachedPolicy();
+    if (cached) {
+      const mode = this.policyModeForAction(cached, actionType);
+      if (mode) return mode;
+    }
+    return String(riskLevel || '').toLowerCase() === 'high' ? 'block' : 'monitor';
+  }
+
+  /** Downgrade a raw block verdict when the effective mode is monitor. */
+  private enforceDecision(
+    rawDecision: 'allow' | 'warn' | 'block',
+    mode: 'block' | 'monitor',
+  ): 'allow' | 'warn' | 'block' {
+    if (rawDecision === 'block' && mode !== 'block') return 'warn';
+    return rawDecision;
+  }
+
+  /** Collect bounded string values from a prompt payload (depth ≤ 4). */
+  private extractPromptTexts(
+    payload: string | Record<string, unknown> | unknown[],
+    depth = 0,
+    budget = { remaining: DLP_SCAN_MAX_CHARS * 4 },
+  ): string[] {
+    if (depth > 4 || budget.remaining <= 0) return [];
+    if (typeof payload === 'string') {
+      budget.remaining -= payload.length;
+      return payload ? [payload.slice(0, DLP_SCAN_MAX_CHARS)] : [];
+    }
+    const texts: string[] = [];
+    const values: unknown[] = Array.isArray(payload)
+      ? [...payload]
+      : payload && typeof payload === 'object'
+        ? Object.values(payload)
+        : [];
+    for (const value of values) {
+      if (budget.remaining <= 0) break;
+      if (typeof value === 'string') {
+        budget.remaining -= value.length;
+        if (value) texts.push(value.slice(0, DLP_SCAN_MAX_CHARS));
+      } else if (Array.isArray(value) || (value && typeof value === 'object')) {
+        texts.push(...this.extractPromptTexts(value as Record<string, unknown>, depth + 1, budget));
+      }
+    }
+    return texts;
+  }
+
+  /**
+   * Local DLP hook for outbound prompt payloads. Scans the payload (string
+   * or nested AI SDK request body) with the pattern table, resolves the
+   * enforcement mode via {@link ClientGateway.evaluateAction} (fail-closed
+   * offline), and queues an `input_check` client event for every non-allow
+   * verdict. Findings never carry matched values.
+   */
+  async scanPrompt(
+    payload: string | Record<string, unknown> | unknown[],
+    context: Record<string, unknown> = {},
+  ): Promise<PromptScanResult> {
+    const texts = this.extractPromptTexts(payload);
+    const findings: PromptScanFinding[] = [];
+    for (const text of texts) {
+      findings.push(...scanDlpText(text).findings);
+      if (findings.length >= DLP_MAX_FINDINGS) {
+        findings.length = DLP_MAX_FINDINGS;
+        break;
+      }
+    }
+    const worst = dlpWorstConfidence(findings);
+    const verdict: 'allow' | 'warn' | 'block' =
+      worst >= 0.9 ? 'block' : worst >= 0.7 ? 'warn' : 'allow';
+    const risk: 'high' | 'medium' | 'low' =
+      worst >= 0.9 ? 'high' : worst >= 0.7 ? 'medium' : 'low';
+    const mode = await this.evaluateAction('input', risk);
+    let decision = this.enforceDecision(verdict, mode) as PromptScanResult['decision'];
+
+    const result: PromptScanResult = { decision, verdict, risk, mode, findings };
+    if (typeof payload === 'string' && findings.length > 0 && decision !== 'allow') {
+      result.redacted_text = scanDlpText(payload).redacted;
+      if (decision === 'warn') {
+        // Monitor-mode downgrade: redact-and-let-through so the prompt can
+        // proceed with sensitive spans stripped.
+        decision = 'redact';
+        result.decision = 'redact';
+      }
+    }
+    if (decision !== 'allow') {
+      const safeContext: Record<string, string> = {};
+      for (const [key, value] of Object.entries(context)) {
+        if (['string', 'number', 'boolean'].includes(typeof value)) {
+          safeContext[key] = String(value).slice(0, 256);
+        }
+      }
+      this.queueEvent({
+        event_type: 'input_check',
+        decision: result.decision,
+        verdict,
+        enforcement: this.enforcementLabel(),
+        channel: String(safeContext.channel || 'sdk').slice(0, 64),
+        input: { text_length: texts.reduce((n, t) => n + t.length, 0), context: safeContext },
+        evidence: findings as unknown as Array<Record<string, unknown>>,
+      });
+    }
+    return result;
   }
 
   async register(
@@ -460,10 +753,21 @@ export class ClientGateway {
   async flushEvents(): Promise<UploadEventsResponse> {
     if (this.eventBatch.length === 0) return { accepted: 0, emitted: 0 };
     const batch = this.eventBatch.slice(0, EVENT_BATCH_SIZE);
+    // Pop first — a permanent rejection drops the batch, a transient one
+    // re-queues it below (nothing is silently kept twice).
     this.eventBatch = this.eventBatch.slice(EVENT_BATCH_SIZE);
-    const result = await this.uploadEvents(batch);
-    this.lastFlush = Date.now();
-    return result;
+    try {
+      const result = await this.uploadEvents(batch);
+      this.lastFlush = Date.now();
+      return result;
+    } catch (exc) {
+      const status = exc instanceof GatewayApiError ? exc.statusCode : 0;
+      if (RETRYABLE_UPLOAD_STATUS.has(status) || status >= 500) {
+        this.eventBatch = [...batch, ...this.eventBatch].slice(0, MAX_QUEUED_EVENTS);
+        console.warn(`[ClientGateway] ${batch.length} events re-queued (status=${status})`);
+      }
+      throw exc;
+    }
   }
 
   async maybeFlushEvents(): Promise<void> {
@@ -473,6 +777,37 @@ export class ClientGateway {
     if (shouldFlush && this.eventBatch.length > 0) {
       await this.flushEvents();
     }
+  }
+
+  /**
+   * Start the background heartbeat / policy-sync / flush loop. Returns true
+   * when a new loop started, false when one is already running. Throws
+   * (422) when no session is registered yet.
+   */
+  startHeartbeat(intervalSeconds?: number): boolean {
+    if (this.heartbeatTimer !== null) return false;
+    if (!this.sessionId) {
+      throw new GatewayApiError('No active session — call register() first', 422);
+    }
+    const raw = intervalSeconds || this.policyTtl / 2;
+    const intervalMs = Math.min(Math.max(raw, 5), 3600) * 1000;
+    this.heartbeatTimer = setInterval(() => {
+      this.heartbeat().catch(() => {});
+      // Keep the policy cache fresh so fail-closed evaluation has current
+      // modes; a stale cache degrades to the offline rule.
+      this.getPolicy().catch(() => {});
+      this.maybeFlushEvents().catch(() => {});
+    }, intervalMs);
+    const timer = this.heartbeatTimer as unknown as { unref?: () => void };
+    if (typeof timer.unref === 'function') timer.unref();
+    return true;
+  }
+
+  /** Stop the background heartbeat loop (idempotent). */
+  stopHeartbeat(): void {
+    if (this.heartbeatTimer === null) return;
+    clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
   }
 }
 

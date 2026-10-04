@@ -12,6 +12,8 @@ export type {
   UploadEventsResponse,
   HeartbeatResponse,
   ClientGatewayOptions,
+  PromptScanFinding,
+  PromptScanResult,
 } from './clientGateway';
 
 export { default } from './clientGateway';
