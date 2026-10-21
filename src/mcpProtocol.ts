@@ -10,7 +10,21 @@ import { resolveMcpAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const MCP_PROTOCOL_VERSION = "2024-11-05";
+
+/**
+ * Negotiable MCP protocol versions, newest-first — mirrors the CLI server
+ * (`cli/agent/tools/mcp/mcpServer.py`) and the backend
+ * `MCP_SUPPORTED_PROTOCOL_VERSIONS`. A candidate is accepted only when the
+ * server explicitly echoes it; the legacy 2024-11-05 pin stays last so old
+ * peers can still be negotiated with, never assumed silently.
+ */
+const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+] as const;
+
 const SDK_VERSION = "2.0.1";
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -248,19 +262,40 @@ export class McpProtocolClient {
   /**
    * Perform the MCP handshake with the server.
    *
+   * Negotiates the protocol version newest-first over
+   * `MCP_SUPPORTED_PROTOCOL_VERSIONS`: a candidate is accepted only when the
+   * server's reply echoes exactly the requested version. When no candidate
+   * matches, the last mismatch is thrown (fail closed — a legacy
+   * 2024-11-05 peer is honored only via that explicit echo, never silently).
+   *
    * @param clientInfo - Optional client identification (name and version)
    * @returns Server capabilities and info from the handshake
-   * @throws {McpApiError} When the RPC call fails
+   * @throws {McpApiError} When the RPC call fails or no supported protocol
+   *   version is negotiated
    */
   async initialize(clientInfo?: { name: string; version: string }) {
-    return this.rpc<{ protocolVersion: string; capabilities: Record<string, unknown>; serverInfo: Record<string, unknown> }>(
-      "initialize",
-      {
-        protocolVersion: MCP_PROTOCOL_VERSION,
+    const resolvedClient = clientInfo ?? { name: "@cloy/sdk", version: SDK_VERSION };
+    let lastError: McpApiError | null = null;
+    for (const version of MCP_SUPPORTED_PROTOCOL_VERSIONS) {
+      const result = await this.rpc<{
+        protocolVersion?: string;
+        capabilities: Record<string, unknown>;
+        serverInfo: Record<string, unknown>;
+      }>("initialize", {
+        protocolVersion: version,
         capabilities: {},
-        clientInfo: clientInfo ?? { name: "@cloy/sdk", version: SDK_VERSION },
-      },
-    );
+        clientInfo: resolvedClient,
+      });
+      if (result?.protocolVersion === version) {
+        return result;
+      }
+      lastError = new McpApiError(
+        `MCP server replied protocolVersion ${String(result?.protocolVersion)} for requested ${version}`,
+        0,
+        result ?? {},
+      );
+    }
+    throw lastError ?? new McpApiError("MCP server negotiated no supported protocol version", 0, {});
   }
 
   /**
