@@ -1,24 +1,3 @@
-/**
- * Client Gateway — on-device enforcement and telemetry layer for the CLOY JS SDK.
- *
- * Provides the `ClientGateway` class for SDK proxy mode: provider base URL
- * override, tenant JWT auth for control-plane APIs, policy sync with TTL cache,
- * event batching with an offline re-queue, a background heartbeat/policy-sync
- * loop, a local DLP hook on outbound prompt payloads, identity-header
- * injection on proxy calls, and fail-closed behavior when the backend is
- * unreachable.
- *
- * DLP block/warn/redact events uploaded via {@link uploadEvents} are forwarded
- * by the backend into `rasp_events` (`data_exfiltration`) — clients must emit
- * the SOC event schema ({@link enrichClientEvent}) or RASP metrics stay empty.
- *
- * Auth contract (current backend):
- *   - /api/v1/gateway/client/* → Authorization: Bearer <JWT>
- *   - /gateway/proxy/* → Cloy-Gateway-Key (CLOY_GATEWAY_PROXY_API_KEY)
- *   - client_token from register is session material, not a JWT replacement
- *
- * @module gateway/clientGateway
- */
 
 import { randomUUID } from "node:crypto";
 import {
@@ -33,7 +12,6 @@ import {
 
 export class GatewayApiError extends Error {
   statusCode: number;
-  /** Sellable module denied when known (gateway / genai_session_dlp / rasp). */
   missingModule: EntitlementModule | null;
 
   constructor(
@@ -61,10 +39,6 @@ const STATUS_HINTS: Record<number, string> = {
   422: 'Unprocessable entity — check session_id and request schema',
 };
 
-// ── Local prompt DLP scan (stdlib RegExp only — dependency-free) ───────────
-// Findings never carry the matched value — type/subtype/spans only, matching
-// the backend sanitizer contract. Confidence mirrors the browser extension
-// scanner: >= 0.9 block-eligible, >= 0.7 warn, else allow.
 const DLP_SCAN_MAX_CHARS = 20_000;
 const DLP_MAX_FINDINGS = 50;
 
@@ -114,11 +88,8 @@ const DLP_PATTERNS: DlpPattern[] = [
   { type: 'pii', subtype: 'email', confidence: 0.7, pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
 ];
 
-// Provider slugs are interpolated into proxy URLs — a path-traversal or
-// scheme-bearing value must never reach URL construction (SSRF hardening).
 const PROVIDER_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
-// Provider route slugs served by /gateway/proxy/v1/{provider}.
 const KNOWN_PROXY_PROVIDERS: string[] = [
   'openai',
   'anthropic',
@@ -129,9 +100,6 @@ const KNOWN_PROXY_PROVIDERS: string[] = [
   'cohere',
 ];
 
-// Upload statuses worth an offline re-queue: transport failure (0), request
-// timeout (408), throttling (429), and any server-side 5xx. Permanent
-// rejections (401/403/404/422) surface to the caller instead of looping.
 const RETRYABLE_UPLOAD_STATUS = new Set([0, 408, 429]);
 
 export interface PromptScanFinding {
@@ -145,12 +113,10 @@ export interface PromptScanFinding {
 
 export interface PromptScanResult {
   decision: 'allow' | 'warn' | 'block' | 'redact';
-  /** Raw pre-enforcement verdict from the pattern table. */
   verdict: 'allow' | 'warn' | 'block';
   risk: 'high' | 'medium' | 'low';
   mode: 'block' | 'monitor';
   findings: PromptScanFinding[];
-  /** Present for string payloads with a warn/block verdict. */
   redacted_text?: string;
 }
 
@@ -241,15 +207,9 @@ export interface ClientGatewayOptions {
   proxyApiKey?: string;
   modelAllowlist?: string[];
   policyTtl?: number;
-  /** Identity context auto-injected on {@link ClientGateway.proxyRequest}. */
   identity?: ProxyIdentityInput;
 }
 
-/**
- * Enrich a client DLP/governance event so backend `_forwardDlpVerdictsToRasp`
- * can map it into `RaspEvent` (event_id, verdict, data_classes, sanitized evidence).
- * Tenant is auth-scoped (MUST §12) — strip any client tenant override.
- */
 export function enrichClientEvent(
   event: ClientEvent,
   sessionId?: string | null,
@@ -298,11 +258,8 @@ export function enrichClientEvent(
 
 export class ClientGateway {
   private baseUrl: string;
-  /** JWT for /api/v1/gateway/client/* (getCurrentUser). */
   private token: string;
-  /** Proxy key for /gateway/proxy Cloy-Gateway-Key. */
   private proxyKey: string;
-  /** Opaque session token from register — not used as JWT Bearer. */
   private clientToken = '';
   private modelAllowlist: string[];
   private policyTtl: number;
@@ -311,7 +268,6 @@ export class ClientGateway {
   private policyCachedAt = 0;
   private eventBatch: ClientEvent[] = [];
   private lastFlush = Date.now();
-  /** Fail-closed: only true when backend returns entitled:true. */
   private entitled = false;
   private identity: ProxyIdentityInput | null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -337,7 +293,6 @@ export class ClientGateway {
     this.identity = options.identity ?? null;
   }
 
-  /** Replace or clear the identity context used on proxy calls. */
   setIdentity(identity: ProxyIdentityInput | null): void {
     this.identity = identity;
   }
@@ -365,7 +320,6 @@ export class ClientGateway {
 
   private applyEntitled(data: { entitled?: boolean } | null | undefined): void {
     const next = !!(data && data.entitled === true);
-    // genai_session_dlp SKU off → monitor-only (not a hard failure).
     if (
       data &&
       typeof data === "object" &&
@@ -381,10 +335,6 @@ export class ClientGateway {
     return this.entitled === true;
   }
 
-  /**
-   * Effective enforcement: entitled=false always stays monitor-only
-   * (genai_session_dlp modular gate).
-   */
   enforcementLabel(): "enforce" | "monitor" {
     return this.isEntitled() ? "enforce" : "monitor";
   }
@@ -417,10 +367,6 @@ export class ClientGateway {
     return `${this.baseUrl}/gateway/proxy/v1/${slug}`;
   }
 
-  /**
-   * AI SDK base-URL overrides that route through the gateway proxy
-   * (base-URL override mode — the alternative to HTTP(S)_PROXY routing).
-   */
   getProviderOverrides(providers?: string[]): Record<string, string> {
     const names = providers && providers.length ? providers : KNOWN_PROXY_PROVIDERS;
     const overrides: Record<string, string> = {};
@@ -445,12 +391,6 @@ export class ClientGateway {
     return this.modelAllowlist.includes(model);
   }
 
-  /**
-   * Strictest enabled policy mode for one action type from the cached
-   * bundle: "block" when any matching enabled policy enforces block,
-   * "monitor" when matching policies are monitor/audit only, null when
-   * nothing matches.
-   */
   private policyModeForAction(
     policy: PolicyBundle,
     actionType: string,
@@ -470,12 +410,6 @@ export class ClientGateway {
     return null;
   }
 
-  /**
-   * Resolve the enforcement decision for an action — fail-closed offline.
-   * Fresh policy: strictest matching enabled mode wins. Stale/missing
-   * policy (backend unreachable): HIGH-risk actions fail closed to block,
-   * everything else stays monitor.
-   */
   async evaluateAction(actionType: string, riskLevel = 'medium'): Promise<'block' | 'monitor'> {
     if (this.isPolicyStale()) {
       try {
@@ -492,7 +426,6 @@ export class ClientGateway {
     return String(riskLevel || '').toLowerCase() === 'high' ? 'block' : 'monitor';
   }
 
-  /** Downgrade a raw block verdict when the effective mode is monitor. */
   private enforceDecision(
     rawDecision: 'allow' | 'warn' | 'block',
     mode: 'block' | 'monitor',
@@ -501,7 +434,6 @@ export class ClientGateway {
     return rawDecision;
   }
 
-  /** Collect bounded string values from a prompt payload (depth ≤ 4). */
   private extractPromptTexts(
     payload: string | Record<string, unknown> | unknown[],
     depth = 0,
@@ -530,13 +462,6 @@ export class ClientGateway {
     return texts;
   }
 
-  /**
-   * Local DLP hook for outbound prompt payloads. Scans the payload (string
-   * or nested AI SDK request body) with the pattern table, resolves the
-   * enforcement mode via {@link ClientGateway.evaluateAction} (fail-closed
-   * offline), and queues an `input_check` client event for every non-allow
-   * verdict. Findings never carry matched values.
-   */
   async scanPrompt(
     payload: string | Record<string, unknown> | unknown[],
     context: Record<string, unknown> = {},
@@ -562,8 +487,6 @@ export class ClientGateway {
     if (typeof payload === 'string' && findings.length > 0 && decision !== 'allow') {
       result.redacted_text = scanDlpText(payload).redacted;
       if (decision === 'warn') {
-        // Monitor-mode downgrade: redact-and-let-through so the prompt can
-        // proceed with sensitive spans stripped.
         decision = 'redact';
         result.decision = 'redact';
       }
@@ -720,9 +643,6 @@ export class ClientGateway {
       }
     }
     const url = `${this.getProxyBaseUrl(provider)}/${path}`;
-    // Auto-inject identity headers when configured (RB-9 residual). Explicit
-    // caller headers win. Without identity, proxy is correlation-only / T2
-    // policy gate — not fail-open identity enforcement.
     const reqHeaders = mergeProxyIdentityHeaders(
       { ...this.gatewayKeyHeaders(), ...(headers || {}) },
       this.identity,
@@ -753,8 +673,6 @@ export class ClientGateway {
   async flushEvents(): Promise<UploadEventsResponse> {
     if (this.eventBatch.length === 0) return { accepted: 0, emitted: 0 };
     const batch = this.eventBatch.slice(0, EVENT_BATCH_SIZE);
-    // Pop first — a permanent rejection drops the batch, a transient one
-    // re-queues it below (nothing is silently kept twice).
     this.eventBatch = this.eventBatch.slice(EVENT_BATCH_SIZE);
     try {
       const result = await this.uploadEvents(batch);
@@ -779,11 +697,6 @@ export class ClientGateway {
     }
   }
 
-  /**
-   * Start the background heartbeat / policy-sync / flush loop. Returns true
-   * when a new loop started, false when one is already running. Throws
-   * (422) when no session is registered yet.
-   */
   startHeartbeat(intervalSeconds?: number): boolean {
     if (this.heartbeatTimer !== null) return false;
     if (!this.sessionId) {
@@ -793,8 +706,6 @@ export class ClientGateway {
     const intervalMs = Math.min(Math.max(raw, 5), 3600) * 1000;
     this.heartbeatTimer = setInterval(() => {
       this.heartbeat().catch(() => {});
-      // Keep the policy cache fresh so fail-closed evaluation has current
-      // modes; a stale cache degrades to the offline rule.
       this.getPolicy().catch(() => {});
       this.maybeFlushEvents().catch(() => {});
     }, intervalMs);
@@ -803,7 +714,6 @@ export class ClientGateway {
     return true;
   }
 
-  /** Stop the background heartbeat loop (idempotent). */
   stopHeartbeat(): void {
     if (this.heartbeatTimer === null) return;
     clearInterval(this.heartbeatTimer);

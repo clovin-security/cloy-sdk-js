@@ -1,9 +1,3 @@
-/**
- * @fileoverview Client for MCP session snapshots at `/api/v1/integrations/mcp-session`.
- *
- * @packageDocumentation
- * @module McpSession
- */
 
 import { CloyApiError } from "./errors";
 import type { CloyAuthConfig } from "./types";
@@ -18,13 +12,6 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
-/**
- * Generate a cryptographically random URL-safe token.
- *
- * @param bytes - Number of random bytes to encode
- * @returns URL-safe base64 string
- * @throws {Error} When Web Crypto API is unavailable
- */
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
   const cryptoApi = globalThis.crypto;
@@ -35,107 +22,54 @@ function randomToken(bytes = 16): string {
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
-/**
- * Sleep for the given duration.
- *
- * @param ms - Duration in milliseconds
- */
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A file change recorded in an MCP session snapshot. */
 export interface McpSessionFileChange {
-  /** File path relative to workspace root */
   path: string;
-  /** Change type such as `modified` or `added` */
   changeType?: string;
-  /** Lines added */
   linesAdded?: number;
-  /** Lines removed */
   linesRemoved?: number;
 }
 
-/** A shell command recorded in an MCP session snapshot. */
 export interface McpSessionCommand {
-  /** Command string */
   command: string;
-  /** Process exit code */
   exitCode?: number | null;
-  /** Duration in milliseconds */
   durationMs?: number;
 }
 
-/** An error recorded in an MCP session snapshot. */
 export interface McpSessionError {
-  /** Error type */
   type?: string;
-  /** Error message */
   message: string;
-  /** Related file path */
   file?: string;
-  /** Whether a fix was attempted */
   fixAttempted?: boolean;
-  /** Whether the fix succeeded */
   fixSucceeded?: boolean;
 }
 
-/** Request body for upserting an MCP session snapshot. */
 export interface McpSessionSnapshotRequest {
-  /** Session kind, default `external_coding_agent` */
   sessionKind?: string;
-  /** Workspace root path */
   workspaceRoot?: string;
-  /** Currently active file path */
   activeFile?: string;
-  /** Changed files in the session */
   filesChanged?: McpSessionFileChange[];
-  /** Commands executed in the session */
   commands?: McpSessionCommand[];
-  /** Errors encountered in the session */
   errors?: McpSessionError[];
-  /** Arbitrary metadata */
   metadata?: Record<string, unknown>;
 }
 
-/** Stored MCP session snapshot returned by the API. */
 export interface McpSessionSnapshot extends McpSessionSnapshotRequest {
-  /** Snapshot record ID */
   id?: string;
-  /** ISO timestamp when the snapshot was saved */
   updatedAt?: string;
 }
 
-/**
- * Error returned by the MCP Session API.
- */
 export class McpSessionApiError extends CloyApiError {}
 
-/**
- * Client for MCP session snapshot ingest and retrieval.
- *
- * Used by external coding agents to share workspace context with Cloy.
- *
- * @example
- * ```typescript
- * const session = new McpSessionClient({ bearerToken: "jwt..." });
- * await session.upsertSnapshot({
- *   workspaceRoot: "/workspace/app",
- *   activeFile: "src/main.ts",
- * });
- * const latest = await session.getSnapshot();
- * ```
- */
 export class McpSessionClient {
   private auth: CloyAuthConfig;
   private readonly baseUrl: string;
   private readonly timeout: number;
   private _lastRequestId = "";
 
-  /**
-   * @param config - Authentication and configuration options
-   * @throws {Error} When bearerToken is not provided
-   */
   constructor(config: CloyAuthConfig) {
     if (!config.bearerToken?.trim()) {
       throw new Error("McpSessionClient requires bearerToken (JWT)");
@@ -145,9 +79,6 @@ export class McpSessionClient {
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }
 
-  /**
-   * @returns The last X-Cloy-Request-Id header value
-   */
   getLastRequestId(): string {
     return this._lastRequestId;
   }
@@ -214,21 +145,10 @@ export class McpSessionClient {
     throw lastErr;
   }
 
-  /**
-   * Upsert the latest MCP session snapshot for the current user.
-   *
-   * @param snapshot - Snapshot payload
-   * @returns Saved snapshot metadata
-   */
   async upsertSnapshot(snapshot: McpSessionSnapshotRequest): Promise<McpSessionSnapshot> {
     return this.request("POST", "/snapshot", snapshot);
   }
 
-  /**
-   * Read the latest MCP session snapshot for the current user.
-   *
-   * @returns The latest snapshot, if one exists
-   */
   async getSnapshot(): Promise<McpSessionSnapshot> {
     return this.request("GET", "/snapshot");
   }

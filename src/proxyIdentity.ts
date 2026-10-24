@@ -1,18 +1,6 @@
-/**
- * Gateway/proxy identity request helpers (RB-9 SDK residual).
- *
- * Mirrors backend `gateway.services.proxyIdentityContext` so language SDKs
- * can attach identity headers on `/gateway/proxy/*` without hand-rolling
- * header names. Correlation-only headers never trigger enforcement; lease,
- * attestation, or an explicit workload/identity-context field does.
- *
- * @module proxyIdentity
- */
 
-/** Canonical zero-trust call scope used by leases / identity plane. */
 export const PROXY_IDENTITY_SCOPE = "tool:call";
 
-/** Documented SDK request schema — header names an integrator must know. */
 export const PROXY_IDENTITY_REQUEST_SCHEMA = {
   auth: {
     required: ["Cloy-Gateway-Key | Authorization: Bearer <gateway-key>"],
@@ -61,12 +49,6 @@ export interface ProxyIdentityInput {
   traceId?: string;
 }
 
-/**
- * Build the SDK header set for identity-bound `/gateway/proxy/*` calls.
- *
- * At least one of `leaseId` or `attestation` must be supplied by the caller
- * for enforcement to succeed; this helper only shapes headers.
- */
 export function buildProxyIdentityHeaders(input: ProxyIdentityInput): Record<string, string> {
   const headers: Record<string, string> = {
     "x-cloy-workload-id": String(input.workloadId || "").trim(),
@@ -93,10 +75,6 @@ export function buildProxyIdentityHeaders(input: ProxyIdentityInput): Record<str
   return headers;
 }
 
-/**
- * Merge identity headers into an existing header bag.
- * Caller-supplied keys win over auto-injected ones (explicit override).
- */
 export function mergeProxyIdentityHeaders(
   base: Record<string, string>,
   identity?: ProxyIdentityInput | null,

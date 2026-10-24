@@ -1,9 +1,3 @@
-/**
- * @fileoverview Client for MCP token management at `/api/v1/integrations/mcp-tokens`.
- *
- * @packageDocumentation
- * @module McpTokens
- */
 
 import { CloyApiError } from "./errors";
 import type { CloyAuthConfig } from "./types";
@@ -18,13 +12,6 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
-/**
- * Generate a cryptographically random URL-safe token.
- *
- * @param bytes - Number of random bytes to encode
- * @returns URL-safe base64 string
- * @throws {Error} When Web Crypto API is unavailable
- */
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
   const cryptoApi = globalThis.crypto;
@@ -35,115 +22,59 @@ function randomToken(bytes = 16): string {
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
-/**
- * Sleep for the given duration.
- *
- * @param ms - Duration in milliseconds
- */
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** MCP token deployment environment. */
 export type McpEnvironment = "production" | "staging" | "development";
 
-/** MCP token lifecycle status. */
 export type McpTokenStatus = "active" | "revoked" | "expired";
 
-/** A valid MCP scope returned from the scopes endpoint. */
 export interface McpScope {
-  /** Scope identifier */
   scope: string;
-  /** Human-readable description */
   description: string;
 }
 
-/** MCP token metadata (secret value is never returned after creation). */
 export interface McpToken {
-  /** Token record ID */
   id: string;
-  /** Display name */
   name: string;
-  /** Visible token prefix */
   tokenPrefix: string;
-  /** Granted scopes */
   scopes: string[];
-  /** Deployment environment */
   environment: McpEnvironment;
-  /** Per-minute rate limit */
   rateLimit: number;
-  /** Daily request limit */
   dailyLimit: number;
-  /** Token status */
   status: McpTokenStatus;
-  /** ISO expiry timestamp */
   expiresAt: string | null;
-  /** ISO last-used timestamp */
   lastUsedAt: string | null;
-  /** ISO creation timestamp */
   createdAt: string;
-  /** ISO update timestamp */
   updatedAt: string;
-  /** Creator user ID */
   createdBy: string | null;
 }
 
-/** Request body for creating an MCP token. */
 export interface CreateMcpTokenRequest {
-  /** Display name */
   name: string;
-  /** Granted scopes */
   scopes: string[];
-  /** Deployment environment */
   environment?: McpEnvironment;
-  /** Per-minute rate limit */
   rateLimit?: number;
-  /** Daily request limit */
   dailyLimit?: number;
-  /** Expiry in days */
   expiresInDays?: number | null;
 }
 
-/** Response when creating an MCP token (includes raw token once). */
 export interface CreateMcpTokenResponse extends McpToken {
-  /** Full `cloy_mcp_*` token — shown only once */
   rawToken: string;
-  /** Human-readable status message */
   message: string;
 }
 
-/** Response when rotating an MCP token. */
 export interface RotateMcpTokenResponse extends CreateMcpTokenResponse {}
 
-/**
- * Error returned by the MCP Tokens API.
- */
 export class McpTokensApiError extends CloyApiError {}
 
-/**
- * Client for MCP token management.
- *
- * Requires JWT bearer auth from an organization admin session.
- *
- * @example
- * ```typescript
- * const tokens = new McpTokensClient({ bearerToken: "jwt..." });
- * const created = await tokens.createToken({
- *   name: "cursor",
- *   scopes: ["tools:execute"],
- * });
- * ```
- */
 export class McpTokensClient {
   private auth: CloyAuthConfig;
   private readonly baseUrl: string;
   private readonly timeout: number;
   private _lastRequestId = "";
 
-  /**
-   * @param config - Authentication and configuration options
-   * @throws {Error} When bearerToken is not provided
-   */
   constructor(config: CloyAuthConfig) {
     if (!config.bearerToken?.trim()) {
       throw new Error("McpTokensClient requires bearerToken (JWT)");
@@ -153,9 +84,6 @@ export class McpTokensClient {
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }
 
-  /**
-   * @returns The last X-Cloy-Request-Id header value
-   */
   getLastRequestId(): string {
     return this._lastRequestId;
   }
@@ -227,48 +155,26 @@ export class McpTokensClient {
     throw lastErr;
   }
 
-  /**
-   * @returns Whether MCP is enabled for the tenant
-   */
   async getStatus(): Promise<{ enabled: boolean }> {
     return this.request("GET", "/enabled");
   }
 
-  /**
-   * @param enabled - Whether MCP should be enabled
-   * @returns Updated MCP status
-   */
   async setStatus(enabled: boolean): Promise<{ enabled: boolean; message?: string }> {
     return this.request("PUT", "/enabled", { enabled });
   }
 
-  /**
-   * @returns Valid MCP scopes
-   */
   async listScopes(): Promise<{ scopes: McpScope[] }> {
     return this.request("GET", "/scopes");
   }
 
-  /**
-   * @returns All MCP tokens for the tenant
-   */
   async listTokens(): Promise<{ tokens: McpToken[]; total: number }> {
     return this.request("GET", "");
   }
 
-  /**
-   * @param tokenId - Token record ID
-   * @returns Token metadata
-   */
   async getToken(tokenId: string): Promise<McpToken> {
     return this.request("GET", `/${tokenId}`);
   }
 
-  /**
-   * @param request - Token creation parameters
-   * @returns Created token including the raw secret once
-   * @throws {McpTokensApiError} When the API omits the raw token
-   */
   async createToken(request: CreateMcpTokenRequest): Promise<CreateMcpTokenResponse> {
     const data = await this.request<Record<string, unknown>>("POST", "", request);
     const rawToken = typeof data.token === "string" ? data.token : "";
@@ -287,18 +193,10 @@ export class McpTokensClient {
     };
   }
 
-  /**
-   * @param tokenId - Token record ID
-   */
   async revokeToken(tokenId: string): Promise<{ message?: string }> {
     return this.request("DELETE", `/${tokenId}`);
   }
 
-  /**
-   * @param tokenId - Token record ID
-   * @returns New token including the raw secret once
-   * @throws {McpTokensApiError} When the API omits the raw token
-   */
   async rotateToken(tokenId: string): Promise<RotateMcpTokenResponse> {
     const data = await this.request<Record<string, unknown>>("POST", `/${tokenId}/rotate`, {});
     const rawToken = typeof data.token === "string" ? data.token : "";
@@ -317,9 +215,6 @@ export class McpTokensClient {
     };
   }
 
-  /**
-   * Revoke all active MCP tokens for the tenant.
-   */
   async revokeAll(): Promise<{ revoked: number; message?: string }> {
     return this.request("POST", "/revoke-all", {});
   }

@@ -1,15 +1,6 @@
-/**
- * @fileoverview Output formatters for scan results (Markdown, SARIF, CSV, etc.).
- *
- * @packageDocumentation
- * @module Formatters
- */
 
 import type { Finding, PipelineRunResult, Severity } from "./types";
 
-// =============================================================================
-// SEVERITY HELPERS
-// =============================================================================
 
 const SEVERITY_EMOJI: Record<Severity, string> = {
   critical: "\u{1F534}",
@@ -27,15 +18,6 @@ const SEVERITY_ORDER: Record<Severity, number> = {
   info: 4,
 };
 
-/**
- * Sort an array of findings by severity (critical → info).
- *
- * @param findings - The findings array to sort (not mutated)
- * @returns A new array sorted by severity in descending order
- *
- * @example
- * const sorted = sortBySeverity(findings);
- */
 export function sortBySeverity(findings: Finding[]): Finding[] {
   return [...findings].sort((a, b) => {
     const aOrder = SEVERITY_ORDER[a.severity];
@@ -47,24 +29,7 @@ export function sortBySeverity(findings: Finding[]): Finding[] {
   });
 }
 
-// =============================================================================
-// MARKDOWN (GitHub / GitLab)
-// =============================================================================
 
-/**
- * Format scan results as a Markdown report.
- *
- * Suitable for GitHub/GitLab comments, PR descriptions, and READMEs.
- * Includes a summary table, severity breakdown, and details for
- * critical/high findings with collapsible sections.
- *
- * @param result - The pipeline run result to format
- * @returns A Markdown string
- *
- * @example
- * const md = toMarkdown(result);
- * console.log(md);
- */
 export function toMarkdown(result: PipelineRunResult): string {
   const { summary, findings, persona, target, duration } = result;
   const sorted = sortBySeverity(findings);
@@ -107,7 +72,6 @@ export function toMarkdown(result: PipelineRunResult): string {
 
   lines.push("");
 
-  // Details for critical/high
   const important = sorted.filter(
     (f) => f.severity === "critical" || f.severity === "high",
   );
@@ -139,28 +103,11 @@ export function toMarkdown(result: PipelineRunResult): string {
   return lines.join("\n");
 }
 
-// =============================================================================
-// SLACK BLOCKS
-// =============================================================================
 
-/**
- * Format scan results as Slack Block Kit blocks.
- *
- * Includes a header, summary section, severity breakdown, and
- * up to 5 top findings. Compatible with Slack's `chat.postMessage`.
- *
- * @param result - The pipeline run result to format
- * @returns An array of Slack Block Kit block objects
- *
- * @example
- * const blocks = toSlackBlocks(result);
- * await slackClient.chat.postMessage({ channel, blocks });
- */
 export function toSlackBlocks(result: PipelineRunResult): Record<string, unknown>[] {
   const { summary, findings, persona, target, duration } = result;
   const blocks: Record<string, unknown>[] = [];
 
-  // Header
   blocks.push({
     type: "header",
     text: {
@@ -170,7 +117,6 @@ export function toSlackBlocks(result: PipelineRunResult): Record<string, unknown
     },
   });
 
-  // Summary section
   const summaryText = [
     `*Agent:* ${persona}`,
     `*Target:* \`${target}\``,
@@ -183,7 +129,6 @@ export function toSlackBlocks(result: PipelineRunResult): Record<string, unknown
     text: { type: "mrkdwn", text: summaryText },
   });
 
-  // Severity breakdown
   const severityText = [
     `\u{1F534} Critical: ${summary.critical}`,
     `\u{1F7E0} High: ${summary.high}`,
@@ -198,7 +143,6 @@ export function toSlackBlocks(result: PipelineRunResult): Record<string, unknown
 
   blocks.push({ type: "divider" });
 
-  // Top findings (max 5)
   const sorted = sortBySeverity(findings).slice(0, 5);
   for (const f of sorted) {
     const emoji = SEVERITY_EMOJI[f.severity] || "";
@@ -226,22 +170,7 @@ export function toSlackBlocks(result: PipelineRunResult): Record<string, unknown
   return blocks;
 }
 
-// =============================================================================
-// JIRA DESCRIPTION (Wiki markup)
-// =============================================================================
 
-/**
- * Format a single finding as a Jira description using Wiki markup.
- *
- * Suitable for creating Jira issues from security findings.
- *
- * @param finding - The finding to format
- * @returns A Jira Wiki markup string
- *
- * @example
- * const description = toJiraDescription(finding);
- * await jira.createIssue({ summary: finding.title, description });
- */
 export function toJiraDescription(finding: Finding): string {
   const lines: string[] = [
     `h3. ${finding.title}`,
@@ -269,23 +198,7 @@ export function toJiraDescription(finding: Finding): string {
   return lines.join("\n");
 }
 
-// =============================================================================
-// SARIF (Static Analysis Results Interchange Format)
-// =============================================================================
 
-/**
- * Format scan results as a SARIF 2.1 report.
- *
- * Compatible with GitHub Advanced Security, Azure DevOps, and
- * other SARIF-aware tooling.
- *
- * @param result - The pipeline run result to format
- * @returns An object conforming to the SARIF 2.1.0 schema
- *
- * @example
- * const sarif = toSarif(result);
- * fs.writeFileSync("results.sarif", JSON.stringify(sarif));
- */
 export function toSarif(result: PipelineRunResult): Record<string, unknown> {
   return {
     $schema: "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
@@ -347,20 +260,7 @@ function sarifLevel(severity: Severity): "error" | "warning" | "note" {
   }
 }
 
-// =============================================================================
-// CSV
-// =============================================================================
 
-/**
- * Format scan results as CSV.
- *
- * @param result - The pipeline run result to format
- * @returns A CSV string with headers and finding rows
- *
- * @example
- * const csv = toCsv(result);
- * fs.writeFileSync("results.csv", csv);
- */
 export function toCsv(result: PipelineRunResult): string {
   const headers = ["id", "severity", "type", "title", "description", "location", "cweId", "cvssScore", "remediation"];
   const rows = result.findings.map(f => [
@@ -371,28 +271,11 @@ export function toCsv(result: PipelineRunResult): string {
   return [headers.join(","), ...rows].join("\n");
 }
 
-// =============================================================================
-// HTML REPORT
-// =============================================================================
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/**
- * Format scan results as a standalone HTML report.
- *
- * Includes styled summary cards, a findings table with severity
- * indicators, and responsive layout. Suitable for email or
- * artifact publishing.
- *
- * @param result - The pipeline run result to format
- * @returns A complete HTML document as a string
- *
- * @example
- * const html = toHtml(result);
- * fs.writeFileSync("report.html", html);
- */
 export function toHtml(result: PipelineRunResult): string {
   const { summary, findings, persona, target, duration } = result;
   const sorted = sortBySeverity(findings);

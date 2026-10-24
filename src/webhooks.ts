@@ -1,13 +1,3 @@
-/**
- * @fileoverview Platform webhook subscription client (`/api/v1/webhooks`).
- *
- * Responsibilities: tenant webhook CRUD, delivery event listing, and test ping.
- * Boundaries: platform webhooks only — pipeline-run webhooks use `CloyClient`.
- * System interactions: `fetch` → webhooks router; auth via `auth.ts`.
- *
- * @packageDocumentation
- * @module Webhooks
- */
 
 import { CloyApiError } from "./client";
 import type { CloyAuthConfig } from "./types";
@@ -22,73 +12,30 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
-/** A registered webhook subscription. */
 export interface Webhook {
-  /** Unique webhook identifier */
   id: string;
-  /** Human-readable name */
   name: string;
-  /** Target URL that receives webhook payloads */
   url: string;
-  /** Event types this webhook subscribes to */
   events: string[];
-  /** HMAC secret for payload verification */
   secret?: string;
-  /** Whether the webhook is active */
   enabled: boolean;
-  /** ISO timestamp of creation */
   createdAt: string;
-  /** ISO timestamp of last update */
   updatedAt: string;
 }
 
-/** A webhook delivery event log entry. */
 export interface WebhookEvent {
-  /** Unique event identifier */
   id: string;
-  /** The webhook ID this event belongs to */
   webhookId: string;
-  /** The event type that triggered delivery */
   event: string;
-  /** Delivery status */
   status: "delivered" | "failed" | "pending";
-  /** HTTP status code returned by the target */
   statusCode?: number;
-  /** Response body from the target */
   responseBody?: string;
-  /** ISO timestamp of delivery */
   deliveredAt?: string;
-  /** ISO timestamp of creation */
   createdAt: string;
 }
 
-/**
- * Error returned by the Webhooks API.
- *
- * Extends CloyApiError for consistent error handling across the SDK.
- */
 export class WebhooksApiError extends CloyApiError {}
 
-/**
- * Client for managing platform-level webhook subscriptions.
- *
- * Tenant-level webhooks fire on platform events like findings created,
- * scans started/completed, and alerts triggered.
- *
- * @remarks
- * Auth via pipeline API key (`cloy_sk_*`) or bearer token.
- * Pipeline-specific webhooks are managed via `CloyClient.createWebhook`.
- *
- * @example
- * ```typescript
- * const wh = new WebhooksClient({ bearerToken: "jwt..." });
- * const webhook = await wh.createWebhook({
- *   name: "slack-alerts",
- *   url: "https://hooks.slack.com/...",
- *   events: ["finding.created"]
- * });
- * ```
- */
 export class WebhooksClient {
   private auth: CloyAuthConfig;
   private readonly baseUrl: string;
@@ -97,18 +44,6 @@ export class WebhooksClient {
   private readonly onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   private _lastRequestId = "";
 
-  /**
-   * Create a new WebhooksClient.
-   *
-   * @param config - Authentication and configuration options
-   * @param config.apiKey - Pipeline API key
-   * @param config.bearerToken - Bearer token for JWT auth
-   * @param config.baseUrl - Base URL (default: https://api.clovinsec.com)
-   * @param config.timeout - Request timeout in ms (default: 30000)
-   * @param config.onRequest - Callback before each API request
-   * @param config.onResponse - Callback after each API response
-   * @throws {Error} When neither apiKey nor bearerToken is provided
-   */
   constructor(config: CloyAuthConfig) {
     if (!config.apiKey && !config.bearerToken) {
       throw new Error("apiKey or bearerToken is required");
@@ -120,20 +55,10 @@ export class WebhooksClient {
     this.onResponse = config.onResponse;
   }
 
-  /**
-   * Update the bearer token used for API requests.
-   *
-   * @param token - The new bearer token
-   */
   setToken(token: string): void {
     this.auth = { ...this.auth, bearerToken: token };
   }
 
-  /**
-   * Return the request ID of the most recent API request.
-   *
-   * @returns The last X-Cloy-Request-Id header value
-   */
   getLastRequestId(): string {
     return this._lastRequestId;
   }
@@ -227,38 +152,10 @@ export class WebhooksClient {
     throw lastErr;
   }
 
-  /**
-   * List all webhooks registered for the tenant.
-   *
-   * @returns A list of registered webhooks with total count
-   * @throws {WebhooksApiError} When the API returns an error
-   *
-   * @example
-   * const { webhooks } = await wh.listWebhooks();
-   */
   async listWebhooks(): Promise<{ webhooks: Webhook[]; total: number }> {
     return this.request("GET", "");
   }
 
-  /**
-   * Create a new webhook subscription.
-   *
-   * @param req - Webhook registration details
-   * @param req.name - Human-readable name for the webhook
-   * @param req.url - Target URL that receives webhook payloads
-   * @param req.events - Event types to subscribe to (e.g. "finding.created", "scan.completed")
-   * @param req.secret - Optional HMAC secret for payload verification
-   * @param req.enabled - Whether the webhook is active (default: true)
-   * @returns The created webhook with generated ID and secret
-   * @throws {WebhooksApiError} When the API returns an error
-   *
-   * @example
-   * const webhook = await wh.createWebhook({
-   *   name: "slack-alerts",
-   *   url: "https://hooks.slack.com/...",
-   *   events: ["finding.created"]
-   * });
-   */
   async createWebhook(req: {
     name: string;
     url: string;
@@ -269,31 +166,10 @@ export class WebhooksClient {
     return this.request("POST", "", req);
   }
 
-  /**
-   * Delete a webhook by ID.
-   *
-   * @param webhookId - The webhook ID to delete
-   * @throws {WebhooksApiError} When the API returns an error
-   */
   async deleteWebhook(webhookId: string): Promise<void> {
     await this.request("DELETE", `/${webhookId}`);
   }
 
-  /**
-   * List recent delivery events for all webhooks.
-   *
-   * Useful for debugging delivery failures.
-   *
-   * @param options - Optional filter parameters
-   * @param options.webhookId - Filter by webhook ID
-   * @param options.status - Filter by delivery status
-   * @param options.limit - Maximum events to return
-   * @returns A list of webhook delivery events with total count
-   * @throws {WebhooksApiError} When the API returns an error
-   *
-   * @example
-   * const { events } = await wh.listEvents({ status: "failed", limit: 10 });
-   */
   async listEvents(options?: {
     webhookId?: string;
     status?: "delivered" | "failed" | "pending";
@@ -306,19 +182,6 @@ export class WebhooksClient {
     return this.request("GET", "/events", undefined, q);
   }
 
-  /**
-   * Send a test ping to a webhook endpoint.
-   *
-   * Verifies the URL is reachable and returns the HTTP response.
-   *
-   * @param webhookId - The webhook ID to test
-   * @returns Test result with HTTP status and latency
-   * @throws {WebhooksApiError} When the API returns an error
-   *
-   * @example
-   * const result = await wh.testWebhook("wh_abc123");
-   * console.log(result.success, result.statusCode);
-   */
   async testWebhook(webhookId: string): Promise<{
     success: boolean;
     statusCode?: number;
@@ -329,9 +192,6 @@ export class WebhooksClient {
   }
 }
 
-// =============================================================================
-// UTILS
-// =============================================================================
 
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);

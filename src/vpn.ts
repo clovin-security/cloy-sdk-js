@@ -1,14 +1,3 @@
-/**
- * @fileoverview VPN and network access client (`/api/v1/integrations/vpn`).
- *
- * Responsibilities: authenticated VPN provider, credential, connect/route/DNS,
- * Tailscale, and profile HTTP I/O with retry/idempotency.
- * Boundaries: does not own SIEM/webhooks; auth headers via `auth.ts`.
- * System interactions: `fetch` → Cloy VPN router; errors as `VpnApiError`.
- *
- * @packageDocumentation
- * @module VPN
- */
 
 import type {
   CloyAuthConfig,
@@ -35,25 +24,6 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
-/**
- * Client for the Cloy VPN & Network Access API.
- *
- * Manages VPN provider connections, credentials (ENTERPRISE tier),
- * routing, DNS configuration, and reachability testing for remote
- * security testing in isolated environments.
- *
- * @remarks
- * Requires a Bearer token for authentication. CRUD operations on
- * credentials and connections require the ENTERPRISE tier.
- * Supported providers include Tailscale, OpenVPN, WireGuard,
- * Cloudflare Zero Trust, Cisco AnyConnect, and many others.
- *
- * @example
- * ```typescript
- * const vpn = new VpnClient({ bearerToken: "jwt..." });
- * const status = await vpn.connect({ providerId: "tailscale" });
- * ```
- */
 export class VpnClient {
   private readonly auth: CloyAuthConfig;
   private readonly baseUrl: string;
@@ -62,18 +32,6 @@ export class VpnClient {
   private readonly onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   private _lastRequestId = "";
 
-  /**
-   * Create a new VpnClient.
-   *
-   * @param config - Authentication and configuration options
-   * @param config.bearerToken - Bearer token (JWT) for API auth
-   * @param config.apiKey - Pipeline API key (`X-Cloy-Api-Key`)
-   * @param config.baseUrl - Base URL (default: https://api.clovinsec.com)
-   * @param config.timeout - Request timeout in ms (default: 30000)
-   * @param config.onRequest - Callback before each API request
-   * @param config.onResponse - Callback after each API response
-   * @throws {Error} When neither bearerToken nor apiKey is provided
-   */
   constructor(config: CloyAuthConfig) {
     if (!config.bearerToken && !config.apiKey) {
       throw new Error("VpnClient requires bearerToken or apiKey");
@@ -85,18 +43,10 @@ export class VpnClient {
     this.onResponse = config.onResponse;
   }
 
-  /**
-   * Return the request ID of the most recent API request.
-   *
-   * @returns The last X-Cloy-Request-Id header value
-   */
   getLastRequestId(): string {
     return this._lastRequestId;
   }
 
-  // ===========================================================================
-  // HTTP HELPER
-  // ===========================================================================
 
   private async request<T>(
     method: string,
@@ -187,13 +137,6 @@ export class VpnClient {
     throw lastErr;
   }
 
-  /**
-   * Fail closed when the VPN router returns HTTP 200 with `success: false`.
-   *
-   * @param body - VpnOperationResponse-shaped body
-   * @returns The same body when success is true
-   * @throws {VpnApiError} When success is missing or false
-   */
   private requireOperationSuccess(body: VpnOperationResult): VpnOperationResult {
     if (!body || body.success !== true) {
       throw new VpnApiError(
@@ -205,20 +148,7 @@ export class VpnClient {
     return body;
   }
 
-  // ===========================================================================
-  // PROVIDERS
-  // ===========================================================================
 
-  /**
-   * List all supported VPN providers, optionally filtered by category.
-   *
-   * @param category - Optional category filter (mesh, traditional, ztna, enterprise)
-   * @returns An array of VPN provider information
-   * @throws {VpnApiError} When the API returns an error
-   *
-   * @example
-   * const providers = await vpn.listProviders("mesh");
-   */
   async listProviders(category?: VpnProviderCategory): Promise<VpnProviderInfo[]> {
     const query: Record<string, string> = {};
     if (category) query.category = category;
@@ -229,65 +159,22 @@ export class VpnClient {
     return resp;
   }
 
-  /**
-   * Get details for a specific VPN provider.
-   *
-   * @param providerId - The provider ID
-   * @returns Detailed provider information including required configuration fields
-   * @throws {VpnApiError} When the API returns an error
-   */
   async getProvider(providerId: string): Promise<VpnProviderInfo> {
     return this.request<VpnProviderInfo>("GET", `/providers/${encodeURIComponent(providerId)}`);
   }
 
-  // ===========================================================================
-  // CREDENTIALS (ENTERPRISE tier)
-  // ===========================================================================
 
-  /**
-   * Save VPN credentials for a provider.
-   *
-   * Credentials are stored encrypted in Supabase Vault per tenant.
-   * Required fields differ per provider — call `getProvider()` first.
-   *
-   * @param req - Credentials request with provider ID and credentials map
-   * @returns Operation result indicating success or failure
-   * @throws {VpnApiError} When the API returns an error or success is false
-   *
-   * @example
-   * await vpn.saveCredentials({ providerId: "tailscale", credentials: { apiKey: "..." } });
-   */
   async saveCredentials(req: VpnCredentialsRequest): Promise<VpnOperationResult> {
     const resp = await this.request<VpnOperationResult>("POST", "/credentials", req);
     return this.requireOperationSuccess(resp);
   }
 
-  // ===========================================================================
-  // CONNECT / DISCONNECT
-  // ===========================================================================
 
-  /**
-   * Connect to a VPN provider using stored credentials.
-   *
-   * @param req - Connection request with provider ID and optional config
-   * @returns Operation result from the connect call (poll {@link getStatus} for tunnel state)
-   * @throws {VpnApiError} When the API returns an error or success is false
-   *
-   * @example
-   * const result = await vpn.connect({ providerId: "tailscale" });
-   */
   async connect(req: VpnConnectRequest): Promise<VpnOperationResult> {
     const resp = await this.request<VpnOperationResult>("POST", "/connect", req);
     return this.requireOperationSuccess(resp);
   }
 
-  /**
-   * Disconnect from a VPN provider.
-   *
-   * @param providerId - The provider ID to disconnect from
-   * @returns Operation result indicating success or failure
-   * @throws {VpnApiError} When the API returns an error or success is false
-   */
   async disconnect(providerId: string): Promise<VpnOperationResult> {
     if (!providerId?.trim()) {
       throw new VpnApiError("disconnect requires providerId", 400);
@@ -299,58 +186,22 @@ export class VpnClient {
     return this.requireOperationSuccess(resp);
   }
 
-  /**
-   * Get the current VPN connection status for a provider.
-   *
-   * @param providerId - The provider ID
-   * @returns Current connection status including connected state and IP
-   * @throws {VpnApiError} When the API returns an error
-   */
   async getStatus(providerId: string): Promise<VpnStatus> {
     return this.request<VpnStatus>("GET", `/status/${encodeURIComponent(providerId)}`);
   }
 
-  // ===========================================================================
-  // ROUTING + DNS
-  // ===========================================================================
 
-  /**
-   * Add a CIDR route through the VPN tunnel.
-   *
-   * @param req - Route request with provider ID and CIDR notation
-   * @returns Operation result indicating success or failure
-   * @throws {VpnApiError} When the API returns an error or success is false
-   *
-   * @example
-   * await vpn.addRoute({ providerId: "tailscale", cidr: "10.0.0.0/8" });
-   */
   async addRoute(req: VpnRouteRequest): Promise<VpnOperationResult> {
     const resp = await this.request<VpnOperationResult>("POST", "/route", req);
     return this.requireOperationSuccess(resp);
   }
 
-  /**
-   * Configure DNS servers for the VPN tunnel.
-   *
-   * @param req - DNS configuration with provider ID and server addresses
-   * @returns Operation result indicating success or failure
-   * @throws {VpnApiError} When the API returns an error or success is false
-   */
   async configureDns(req: VpnDnsRequest): Promise<VpnOperationResult> {
     const resp = await this.request<VpnOperationResult>("POST", "/dns", req);
     return this.requireOperationSuccess(resp);
   }
 
-  // ===========================================================================
-  // CONNECTIONS
-  // ===========================================================================
 
-  /**
-   * List active VPN profiles for the tenant (backend `GET /profiles`).
-   *
-   * @returns Profiles mapped to the connections list shape
-   * @throws {VpnApiError} When the API returns an error or profiles are missing
-   */
   async listConnections(): Promise<{
     connections: Array<{
       providerId: string;
@@ -388,13 +239,6 @@ export class VpnClient {
     return { connections, total: resp.count ?? connections.length };
   }
 
-  /**
-   * Provider health check (backend `POST /health/{providerId}`).
-   *
-   * @param providerId - The VPN provider ID
-   * @returns Operation result from the health probe
-   * @throws {VpnApiError} When providerId is missing or the API returns an error
-   */
   async healthCheck(providerId: string): Promise<VpnOperationResult> {
     if (!providerId?.trim()) {
       throw new VpnApiError("healthCheck requires providerId", 400);
@@ -406,11 +250,6 @@ export class VpnClient {
     return this.requireOperationSuccess(resp);
   }
 
-  /**
-   * Reachability probes are not exposed by the VPN router.
-   *
-   * @throws {VpnApiError} Always — no backend `/reachability` route
-   */
   async testReachability(
     _providerId: string,
     _target: string,
@@ -422,11 +261,6 @@ export class VpnClient {
     );
   }
 
-  /**
-   * Per-provider route listing is not exposed by the VPN router.
-   *
-   * @throws {VpnApiError} Always — no backend `GET /routes/{providerId}` route
-   */
   async listRoutes(_providerId: string): Promise<never> {
     throw new VpnApiError(
       "VPN listRoutes is not available on /api/v1/integrations/vpn (no backend route)",
@@ -434,11 +268,6 @@ export class VpnClient {
     );
   }
 
-  /**
-   * Route removal is not exposed by the VPN router.
-   *
-   * @throws {VpnApiError} Always — no backend DELETE route endpoint
-   */
   async removeRoute(_providerId: string, _cidr: string): Promise<never> {
     throw new VpnApiError(
       "VPN removeRoute is not available on /api/v1/integrations/vpn (no backend route)",
@@ -446,11 +275,6 @@ export class VpnClient {
     );
   }
 
-  /**
-   * Service-wide health is not exposed; use {@link healthCheck} per provider.
-   *
-   * @throws {VpnApiError} Always — prefer `healthCheck(providerId)`
-   */
   async getHealth(): Promise<never> {
     throw new VpnApiError(
       "VPN getHealth is not available — use healthCheck(providerId) → POST /health/{providerId}",
@@ -458,25 +282,7 @@ export class VpnClient {
     );
   }
 
-  // ===========================================================================
-  // TAILSCALE-SPECIFIC
-  // ===========================================================================
 
-  /**
-   * Create a Tailscale auth key for provisioning new agent nodes.
-   *
-   * Useful for ephemeral agent containers that need to join a tailnet.
-   *
-   * @param req - Optional auth key parameters
-   * @param req.reusable - Whether the key can be used multiple times
-   * @param req.ephemeral - Whether nodes are ephemeral (default: true)
-   * @param req.tags - Optional Tailscale ACL tags
-   * @returns The generated key with expiry and properties from the operation `data` field
-   * @throws {VpnApiError} When the API returns an error or key payload is missing
-   *
-   * @example
-   * const { key } = await vpn.createTailscaleAuthKey({ ephemeral: true });
-   */
   async createTailscaleAuthKey(req?: TailscaleAuthKeyRequest): Promise<{
     key: string;
     expires: string;
@@ -502,23 +308,7 @@ export class VpnClient {
     };
   }
 
-  // ===========================================================================
-  // CONVENIENCE: CONNECT AND VERIFY
-  // ===========================================================================
 
-  /**
-   * Connect to a VPN and poll until connected or timeout.
-   *
-   * @param req - Connection request parameters
-   * @param pollIntervalMs - Polling interval in milliseconds (default: 2000)
-   * @param maxWaitMs - Maximum wait time in milliseconds (default: 60000)
-   * @returns Connection status with `connected=true` on success
-   * @throws {VpnApiError} When the connection fails or times out
-   *
-   * @example
-   * const status = await vpn.connectAndWait({ providerId: "tailscale" });
-   * console.log(status.connected, status.ip);
-   */
   async connectAndWait(
     req: VpnConnectRequest,
     pollIntervalMs = 2_000,
@@ -547,26 +337,11 @@ export class VpnClient {
   }
 }
 
-// =============================================================================
-// ERROR
-// =============================================================================
 
-/**
- * Error returned by the VPN & Network Access API.
- *
- * Includes the HTTP status code and full response body for debugging.
- */
 export class VpnApiError extends Error {
-  /** HTTP status code from the API response */
   public readonly statusCode: number;
-  /** Full response body returned by the API */
   public readonly response?: unknown;
 
-  /**
-   * @param message - Human-readable error description
-   * @param statusCode - HTTP status code from the API response
-   * @param response - Optional full response body for debugging
-   */
   constructor(message: string, statusCode: number, response?: unknown) {
     super(message);
     this.name = "VpnApiError";
@@ -575,9 +350,6 @@ export class VpnApiError extends Error {
   }
 }
 
-// =============================================================================
-// UTILS
-// =============================================================================
 
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);

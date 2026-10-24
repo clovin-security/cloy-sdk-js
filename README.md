@@ -32,6 +32,28 @@ const result = await cloy.runAndWait({
 console.log(`Findings: ${result.summary.total}`);
 ```
 
+## Identity administration
+
+```ts
+import { IdentityAdminClient } from "@cloy/sdk";
+
+const identity = new IdentityAdminClient({
+  apiKey: process.env.CLOY_API_KEY!,
+  baseUrl: "https://api.clovinsec.com",
+});
+
+const agents = await identity.listAgents();
+const leases = await identity.listLeases();
+const lease = await identity.inspectLease("opaque-lease-id-from-secure-store");
+
+// Immediate credential revocation; call only after an operator decision.
+await identity.revokeLease(lease.lease.leaseId!);
+```
+
+The client uses the tenant from the authenticated credential; it does not
+accept a tenant ID override. Lease handles are sensitive and should not be
+logged or inserted into model prompts.
+
 ## MCP (Cursor / Claude)
 
 ```ts
@@ -47,6 +69,7 @@ const tools = await mcp.listTools();
 - **`CloyClient`** — Pipeline API (`/api/v1/pipeline/*`)
 - **`McpProtocolClient`** — MCP JSON-RPC with `cloy_mcp_*` tokens
 - **`ExtensionsClient`** — IDE extension sessions
+- **`IdentityAdminClient`** — agent lifecycle, lease, JWKS and identity-trust operations
 - **`CollaborationClient`**, **`EnterpriseInfraClient`**, **`SiemClient`**, **`WebhooksClient`**, **`McpClient`**
 - **`normalizePipelineRunRequest`**, **`resolveAuthHeaders`**, Express **`middleware`**
 

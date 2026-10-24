@@ -1,16 +1,3 @@
-/**
- * @fileoverview Client for tenant API key management at `/api/v1/keys`.
- *
- * Responsibilities: create/list/get/update/revoke/rotate/validate pipeline API
- * keys for the authenticated tenant session.
- * Boundaries: requires JWT `bearerToken` (fail-closed) — pipeline API keys
- * cannot manage other keys. Secret values appear only once on create/rotate.
- * System interactions: `fetch` → Cloy API; auth via `auth.resolveAuthHeaders`;
- * errors via {@link ApiKeysApiError} / {@link CloyApiError}.
- *
- * @packageDocumentation
- * @module ApiKeys
- */
 
 import { CloyApiError, SDK_VERSION } from "./client";
 import type { CloyAuthConfig } from "./types";
@@ -34,118 +21,61 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** API key metadata (secret value is never returned after creation). */
 export interface ApiKey {
-  /** Key record ID */
   id: string;
-  /** Display name */
   name: string;
-  /** Optional description */
   description?: string;
-  /** Key type */
   keyType: string;
-  /** Deployment environment */
   environment: string;
-  /** Key status */
   status: string;
-  /** Visible key prefix */
   keyPrefix: string;
-  /** Granted permissions */
   permissions: string[];
-  /** Granted scopes */
   scopes?: string[];
-  /** Allowed source IPs/CIDRs */
   allowedIps?: string[];
-  /** Per-minute rate limit */
   rateLimit?: number;
-  /** Daily request limit */
   dailyLimit?: number;
-  /** ISO expiry timestamp */
   expiresAt?: string | null;
-  /** ISO last-used timestamp */
   lastUsedAt?: string | null;
-  /** ISO creation timestamp */
   createdAt: string;
 }
 
-/** Request body for creating an API key. */
 export interface CreateApiKeyRequest {
-  /** Display name */
   name: string;
-  /** Optional description */
   description?: string;
-  /** Key type */
   keyType?: string;
-  /** Deployment environment */
   environment?: string;
-  /** Granted permissions */
   permissions?: string[];
-  /** Granted scopes */
   scopes?: string[];
-  /** Allowed source IPs/CIDRs */
   allowedIps?: string[];
-  /** Per-minute rate limit */
   rateLimit?: number;
-  /** Daily request limit */
   dailyLimit?: number;
-  /** Expiry in days */
   expiresInDays?: number;
 }
 
-/** Response when creating an API key (includes full key once). */
 export interface CreateApiKeyResponse extends ApiKey {
-  /** Full API key — shown only once */
   fullKey: string;
-  /** Human-readable status message */
   message?: string;
 }
 
-/** Request body for updating an API key. */
 export interface UpdateApiKeyRequest {
-  /** Display name */
   name?: string;
-  /** Optional description */
   description?: string;
-  /** Granted permissions */
   permissions?: string[];
-  /** Granted scopes */
   scopes?: string[];
-  /** Allowed source IPs/CIDRs */
   allowedIps?: string[];
-  /** Per-minute rate limit */
   rateLimit?: number;
-  /** Daily request limit */
   dailyLimit?: number;
-  /** ISO expiry timestamp */
   expiresAt?: string | null;
 }
 
-/**
- * Error returned by the API Keys API.
- */
 export class ApiKeysApiError extends CloyApiError {}
 
-/**
- * Client for tenant API key management.
- *
- * Requires JWT bearer auth from an authenticated session.
- *
- * @example
- * ```typescript
- * const keys = new ApiKeysClient({ bearerToken: "jwt..." });
- * const created = await keys.createKey({ name: "ci-deploy" });
- * ```
- */
 export class ApiKeysClient {
   private auth: CloyAuthConfig;
   private readonly baseUrl: string;
   private readonly timeout: number;
   private _lastRequestId = "";
 
-  /**
-   * @param config - Authentication and configuration options
-   * @throws {Error} When bearerToken is not provided
-   */
   constructor(config: CloyAuthConfig) {
     if (!config.bearerToken?.trim()) {
       throw new Error("ApiKeysClient requires bearerToken (JWT)");
@@ -155,9 +85,6 @@ export class ApiKeysClient {
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
   }
 
-  /**
-   * @returns The last X-Cloy-Request-Id header value
-   */
   getLastRequestId(): string {
     return this._lastRequestId;
   }
@@ -259,65 +186,31 @@ export class ApiKeysClient {
     throw lastErr;
   }
 
-  /**
-   * @param request - Key creation parameters
-   * @returns Created key including the full secret once
-   */
   async createKey(request: CreateApiKeyRequest): Promise<CreateApiKeyResponse> {
     return this.request("POST", "", request);
   }
 
-  /**
-   * @param includeRevoked - Include revoked keys in the response
-   * @returns All API keys for the current user
-   */
   async listKeys(includeRevoked = false): Promise<{ keys: ApiKey[]; total?: number }> {
     const query = includeRevoked ? { includeRevoked: "true" } : undefined;
     return this.request("GET", "", undefined, query);
   }
 
-  /**
-   * @param keyId - Key record ID
-   * @returns Key metadata
-   */
   async getKey(keyId: string): Promise<ApiKey> {
     return this.request("GET", `/${keyId}`);
   }
 
-  /**
-   * @param keyId - Key record ID
-   * @param request - Fields to update
-   * @returns Updated key metadata
-   */
   async updateKey(keyId: string, request: UpdateApiKeyRequest): Promise<ApiKey> {
     return this.request("PATCH", `/${keyId}`, request);
   }
 
-  /**
-   * @param keyId - Key record ID
-   */
   async revokeKey(keyId: string): Promise<{ message?: string }> {
     return this.request("DELETE", `/${keyId}`);
   }
 
-  /**
-   * @param keyId - Key record ID
-   * @returns New key including the full secret once
-   */
   async rotateKey(keyId: string): Promise<CreateApiKeyResponse> {
     return this.request("POST", `/${keyId}/rotate`);
   }
 
-  /**
-   * Validate an API key via the backend contract (`apiKey` query param).
-   *
-   * Callers must not log the full request URL — the key is transmitted as a
-   * query parameter per `POST /api/v1/keys/validate`.
-   *
-   * @param apiKey - API key value to validate
-   * @returns Validation result
-   * @throws {Error} When apiKey is empty
-   */
   async validateKey(apiKey: string): Promise<{ valid: boolean; keyPrefix?: string }> {
     const key = apiKey?.trim();
     if (!key) throw new Error("apiKey is required for validateKey");

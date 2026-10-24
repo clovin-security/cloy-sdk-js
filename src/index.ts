@@ -1,11 +1,4 @@
-/**
- * @fileoverview Public entry point for the Clovin Security JavaScript SDK.
- *
- * @packageDocumentation
- * @module Index
- */
 
-// Pipeline API
 export { CloyClient, SDK_VERSION, SdkEvent, SdkEventHandler } from "./client";
 export { CloyApiError } from "./errors";
 export {
@@ -17,7 +10,6 @@ export {
 } from "./auth";
 export { normalizePipelineRunRequest } from "./pipeline";
 
-// Typed API errors
 export {
   PipelineLimitExceededError,
   SubscriptionRequiredError,
@@ -27,24 +19,18 @@ export {
 } from "./errors";
 export type { CloyErrorCode } from "./errors";
 
-// Extension Platform (sessions, browser commands, CLI bridge)
 export { ExtensionsClient, ExtensionsApiError } from "./extensions";
 
-// VPN & Network Access
 export { VpnClient, VpnApiError } from "./vpn";
 
-// Proxy / Traffic Intercept
 export { ProxyClient } from "./proxy";
 
-// Finding Routes
 export { FindingRoutesClient, FindingRoutesApiError } from "./findingRoutes";
 export type { FindingRoute, CreateFindingRouteRequest } from "./findingRoutes";
 
-// Platform Webhooks
 export { WebhooksClient, WebhooksApiError } from "./webhooks";
 export type { Webhook, WebhookEvent } from "./webhooks";
 
-// MCP Servers
 export { McpClient } from "./mcp";
 export type {
   McpServerInfo,
@@ -52,7 +38,6 @@ export type {
   McpServerConnectRequest,
 } from "./mcp";
 
-// MCP Protocol
 export { McpProtocolClient, McpApiError } from "./mcpProtocol";
 export type {
   McpToolDefinition,
@@ -62,7 +47,6 @@ export type {
   McpSseSubscribeOptions,
 } from "./mcpProtocol";
 
-// MCP Tokens
 export { McpTokensClient, McpTokensApiError } from "./mcpTokens";
 export type {
   McpEnvironment,
@@ -74,7 +58,6 @@ export type {
   RotateMcpTokenResponse,
 } from "./mcpTokens";
 
-// API Keys
 export { ApiKeysClient, ApiKeysApiError } from "./apiKeys";
 export type {
   ApiKey,
@@ -83,7 +66,6 @@ export type {
   UpdateApiKeyRequest,
 } from "./apiKeys";
 
-// Gateway — client gateway for provider proxy mode
 export { ClientGateway, GatewayApiError, enrichClientEvent } from "./gateway";
 export type {
   PolicyBundle,
@@ -94,7 +76,6 @@ export type {
   ClientGatewayOptions,
 } from "./gateway";
 
-// Modular entitlements (gateway / genai_session_dlp / rasp)
 export {
   ENTITLEMENT_MODULES,
   normalizeEntitlementModule,
@@ -106,7 +87,6 @@ export {
 } from "./entitlements";
 export type { EntitlementModule } from "./entitlements";
 
-// Gateway/proxy identity headers (RB-9 residual)
 export {
   PROXY_IDENTITY_SCOPE,
   PROXY_IDENTITY_REQUEST_SCHEMA,
@@ -115,7 +95,6 @@ export {
 } from "./proxyIdentity";
 export type { ProxyIdentityInput } from "./proxyIdentity";
 
-// MCP Session snapshots
 export { McpSessionClient, McpSessionApiError } from "./mcpSession";
 export type {
   McpSessionFileChange,
@@ -125,15 +104,12 @@ export type {
   McpSessionSnapshot,
 } from "./mcpSession";
 
-// Enterprise Collaboration
 export { CollaborationClient, CollaborationApiError } from "./collaboration";
 export type { CollaborationConnector, ConnectorStatus, ScanResult } from "./collaboration";
 
-// SIEM Operations
 export { SiemClient, SiemApiError } from "./siem";
 export type { SiemStatus, ElasticsearchRule, WazuhAlert } from "./siem";
 
-// BYOK LLM Providers
 export { LlmProvidersClient, LlmProvidersApiError } from "./llmProviders";
 export type {
   LlmProvider,
@@ -142,11 +118,11 @@ export type {
   LlmUsageLog,
 } from "./llmProviders";
 
-// Enterprise Infrastructure Connectors
 export { EnterpriseInfraClient, EnterpriseInfraApiError } from "./enterpriseInfra";
 
-// RASP — thin remote sensor transport (register / telemetry / evaluate)
 export { RaspSensorClient, RaspApiError, buildDlpRaspEvent } from "./rasp";
+export { IdentityAdminClient } from "./identity";
+export type { IdentityLease, IdentityDelegationAllowlistEntry } from "./identity";
 export type {
   RaspMode,
   RaspLanguage,
@@ -165,10 +141,8 @@ export type {
   InfraScanResult,
 } from "./enterpriseInfra";
 
-// Output formatters
 export { toMarkdown, toSlackBlocks, toJiraDescription, toSarif, toCsv, toHtml, sortBySeverity } from "./formatters";
 
-// Express middleware (Node.js integration plugins)
 export {
   POLL_MS,
   MAX_POLLS,
@@ -182,13 +156,9 @@ export {
   retry,
 } from "./middleware";
 
-// All types
 export type {
-  // Auth
   CloyAuthConfig,
-  // Personas
   PersonaType,
-  // Pipeline
   RunStatus,
   ScanType,
   PipelineRunType,
@@ -200,24 +170,18 @@ export type {
   PipelineMetrics,
   PipelineTemplate,
   Finding,
-  // Ingest
   IngestRequest,
   IngestResponse,
   ToolFormat,
-  // Webhooks (pipeline-specific)
   WebhookRegistration,
   WebhookResponse,
   WebhookTriggerType,
-  // Plugin metadata
   PluginPlatform,
   PluginInfo,
-  // API response wrapper
   ApiResponse,
-  // Events
   EventType,
   CloyEvent,
   EventHandler,
-  // Extension Platform
   ExtensionPlatform,
   ExtensionActivityType,
   ExtensionSessionStatus,
@@ -228,7 +192,6 @@ export type {
   ExtensionAgentRunRequest,
   ExtensionAgentRunStatus,
   SecurityIncidentReport,
-  // VPN
   VpnProviderCategory,
   VpnProtocol,
   VpnProviderInfo,
@@ -239,7 +202,6 @@ export type {
   VpnStatus,
   VpnOperationResult,
   TailscaleAuthKeyRequest,
-  // Proxy
   ProxyMode,
   ProxyProtocol,
   ProxyConfig,

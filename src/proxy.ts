@@ -1,15 +1,3 @@
-/**
- * @fileoverview Traffic proxy and intercept client for browser extensions.
- *
- * Responsibilities: ring-buffer capture of HTTP/WS traffic, privacy stripping,
- * WebSocket flush to `/ws/browser-extension`, finding fan-out.
- * Boundaries: client-side only — blocking rules are applied by the extension;
- * does not call REST VPN/SIEM APIs.
- * System interactions: `WebSocket` → Cloy browser-extension endpoint.
- *
- * @packageDocumentation
- * @module Proxy
- */
 
 import type {
   ProxyConfig,
@@ -21,9 +9,6 @@ import type {
   ProxyProtocol,
 } from "./types";
 
-// =============================================================================
-// CONSTANTS
-// =============================================================================
 
 const DEFAULT_WS_ENDPOINT = "wss://api.clovinsec.com/ws/browser-extension";
 const DEFAULT_FLUSH_INTERVAL_MS = 3_000;
@@ -34,7 +19,6 @@ const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const RECONNECT_MAX_ATTEMPTS = 10;
 
-/** Headers always stripped before forwarding (security + privacy) */
 const STRIP_HEADERS = new Set([
   "authorization",
   "cookie",
@@ -45,7 +29,6 @@ const STRIP_HEADERS = new Set([
   "proxy-authorization",
 ]);
 
-/** URL patterns excluded by default */
 const DEFAULT_EXCLUDE_PATTERNS = [
   "*/favicon.ico",
   "*/health",
@@ -55,31 +38,7 @@ const DEFAULT_EXCLUDE_PATTERNS = [
   "moz-extension://*",
 ];
 
-// =============================================================================
-// PROXY CLIENT
-// =============================================================================
 
-/**
- * Client for traffic interception and forwarding to Cloy AI.
- *
- * Captures HTTP/HTTPS/WebSocket traffic via a ring buffer and flushes
- * batches to the Cloy backend over WebSocket for real-time AI analysis.
- * Supports multiple proxy modes and includes built-in privacy controls
- * that strip auth headers and limit body capture by default.
- *
- * @remarks
- * Designed for browser extensions and Node.js agents. The client manages
- * its own WebSocket connection with automatic reconnection. Privacy is
- * always-on: Authorization/Cookie headers are stripped, bodies are not
- * captured unless explicitly enabled, and previews are capped at 4096 bytes.
- *
- * @example
- * ```typescript
- * const proxy = new ProxyClient({ mode: "intercept", sessionToken: "..." });
- * proxy.start();
- * proxy.onFinding((finding) => console.log(finding));
- * ```
- */
 export class ProxyClient {
   private config: Required<ProxyConfig>;
   private ws: WebSocket | null = null;
@@ -88,7 +47,6 @@ export class ProxyClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
 
-  /** Ring buffer: oldest entries dropped when full */
   private queue: Array<ProxyEvent> = [];
 
   private stats: ProxyStats = {
@@ -106,22 +64,6 @@ export class ProxyClient {
   private errorHandlers: Array<(err: Error) => void> = [];
   private _findings: ProxyFinding[] = [];
 
-  /**
-   * Create a new ProxyClient.
-   *
-   * @param config - Proxy configuration options
-   * @param config.mode - Operating mode (intercept, inspect, forward, block, replay)
-   * @param config.wsEndpoint - WebSocket endpoint for event forwarding
-   * @param config.sessionToken - Extension session token for authenticated forwarding
-   * @param config.protocols - Protocols to intercept (default: all)
-   * @param config.includePatterns - URL patterns to include (glob matching)
-   * @param config.excludePatterns - URL patterns to exclude
-   * @param config.captureBody - Whether to capture request bodies (default: false)
-   * @param config.maxBodyBytes - Max body size to capture (default: 4096)
-   * @param config.stripAuthHeaders - Strip auth headers before forwarding (default: true)
-   * @param config.batchSize - Batch size for event forwarding (default: 50)
-   * @param config.flushIntervalMs - Flush interval in ms (default: 3000)
-   */
   constructor(config: ProxyConfig) {
     if (!config.mode) {
       throw new Error("ProxyClient requires mode");
@@ -141,21 +83,7 @@ export class ProxyClient {
     };
   }
 
-  // ===========================================================================
-  // LIFECYCLE
-  // ===========================================================================
 
-  /**
-   * Start the proxy client.
-   *
-   * Opens a WebSocket connection to the Cloy backend and begins
-   * periodic flushing of the event queue. Call once on extension/agent start.
-   *
-   * @throws {Error} If WebSocket connection fails
-   *
-   * @example
-   * proxy.start();
-   */
   start(): void {
     if (!this.config.sessionToken?.trim()) {
       throw new Error("ProxyClient.start requires sessionToken (extension auth)");
@@ -164,15 +92,6 @@ export class ProxyClient {
     this.flushTimer = setInterval(() => this._flush(), this.config.flushIntervalMs);
   }
 
-  /**
-   * Stop the proxy client.
-   *
-   * Flushes the remaining event queue, closes the WebSocket connection,
-   * and clears all timers. Call on extension/agent shutdown.
-   *
-   * @example
-   * await proxy.stop();
-   */
   async stop(): Promise<void> {
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
@@ -190,26 +109,7 @@ export class ProxyClient {
     }
   }
 
-  // ===========================================================================
-  // INTERCEPT API  (called by browser extension hooks / Node.js middleware)
-  // ===========================================================================
 
-  /**
-   * Record an outbound request for interception.
-   *
-   * Call this from the browser extension's fetch/XHR hook or Node.js
-   * agent middleware. Returns a requestId to correlate with the response.
-   *
-   * @param req - The proxied request data (id and timestamp are auto-generated)
-   * @param req.method - HTTP method
-   * @param req.url - Request URL
-   * @param req.protocol - Protocol (http, https, websocket, grpc)
-   * @param req.requestHeaders - Request headers (auth headers stripped automatically)
-   * @param req.requestBodySize - Size of request body
-   * @param req.requestBodyPreview - Preview of request body (if captureBody enabled)
-   * @param req.contextId - Originating tab or context ID
-   * @returns A requestId for correlating with the response, or empty string if filtered out
-   */
   interceptRequest(req: Omit<ProxiedRequest, "id" | "timestamp">): string {
     if (!this._shouldIntercept(req.url, req.protocol)) return "";
 
@@ -234,19 +134,6 @@ export class ProxyClient {
     return id;
   }
 
-  /**
-   * Record an inbound response for interception.
-   *
-   * Call this when the response arrives in the fetch/XHR hook
-   * using the requestId returned by interceptRequest.
-   *
-   * @param resp - The proxied response data
-   * @param resp.requestId - The correlating request ID from interceptRequest
-   * @param resp.statusCode - HTTP status code
-   * @param resp.responseHeaders - Response headers (auth headers stripped automatically)
-   * @param resp.durationMs - Request duration in milliseconds
-   * @param resp.errorMessage - Optional error message if the request failed
-   */
   interceptResponse(resp: ProxiedResponse): void {
     if (!resp.requestId) return;
 
@@ -271,17 +158,6 @@ export class ProxyClient {
     this._updateAvgDuration(resp.durationMs);
   }
 
-  /**
-   * Record a WebSocket frame (message send/receive).
-   *
-   * Call this from the WebSocket hook in the browser extension.
-   *
-   * @param info - WebSocket frame info
-   * @param info.requestId - The correlating request ID
-   * @param info.direction - Whether the frame was sent or received
-   * @param info.payloadSize - Size of the frame payload
-   * @param info.payloadPreview - Preview of the payload (if captureBody enabled)
-   */
   interceptWsFrame(info: {
     requestId: string;
     direction: "send" | "receive";
@@ -301,16 +177,6 @@ export class ProxyClient {
     this._enqueue(event);
   }
 
-  /**
-   * Record a network error event.
-   *
-   * Captures fetch failures, CORS errors, timeouts, and other
-   * network-level issues for AI analysis.
-   *
-   * @param requestId - The correlating request ID
-   * @param errorMessage - Description of the error
-   * @param url - Optional URL that caused the error
-   */
   interceptError(requestId: string, errorMessage: string, url?: string): void {
     const event: ErrorEvent = {
       kind: "error",
@@ -323,49 +189,20 @@ export class ProxyClient {
     this.stats.errors++;
   }
 
-  // ===========================================================================
-  // FINDING CALLBACKS
-  // ===========================================================================
 
-  /**
-   * Register a handler to receive AI-detected findings from the backend.
-   *
-   * @param handler - Callback invoked with each new finding
-   *
-   * @example
-   * proxy.onFinding((finding) => {
-   *   console.log(finding.title, finding.severity);
-   * });
-   */
   onFinding(handler: (finding: ProxyFinding) => void): void {
     this.findingHandlers.push(handler);
   }
 
-  /**
-   * Register a handler for proxy errors.
-   *
-   * @param handler - Callback invoked when a proxy error occurs
-   */
   onError(handler: (err: Error) => void): void {
     this.errorHandlers.push(handler);
   }
 
-  // ===========================================================================
-  // STATS
-  // ===========================================================================
 
-  /**
-   * Get current proxy statistics.
-   *
-   * @returns A snapshot of current stats including request counts, errors, and queue depth
-   */
   getStats(): Readonly<ProxyStats> {
     return { ...this.stats, queueDepth: this.queue.length, lastFlushAt: this.stats.lastFlushAt };
   }
 
-  /**
-   * Reset all proxy statistics counters to zero.
-   */
   resetStats(): void {
     this.stats = {
       totalRequests: 0,
@@ -379,22 +216,7 @@ export class ProxyClient {
     };
   }
 
-  // ===========================================================================
-  // EXTENDED API
-  // ===========================================================================
 
-  /**
-   * Export all captured traffic as HAR 1.2 format.
-   *
-   * Useful for offline analysis, replaying in browser DevTools,
-   * or attaching to pentest reports.
-   *
-   * @returns An object conforming to the HAR 1.2 specification
-   *
-   * @example
-   * const har = proxy.exportHar();
-   * fs.writeFileSync("traffic.har", JSON.stringify(har));
-   */
   exportHar(): Record<string, unknown> {
     const entries = this.queue.map((evt) => {
       if (evt.kind === "request") {
@@ -444,32 +266,14 @@ export class ProxyClient {
     };
   }
 
-  /**
-   * Get a copy of all AI findings accumulated so far.
-   *
-   * @returns A new array containing all findings received from the backend
-   */
   getFindings(): ProxyFinding[] {
     return [...this._findings];
   }
 
-  /**
-   * Clear the in-memory event queue without flushing.
-   *
-   * Use with caution — events are discarded without being sent to the backend.
-   */
   clearQueue(): void {
     this.queue = [];
   }
 
-  /**
-   * Change the proxy mode at runtime without restarting.
-   *
-   * @param mode - The new operating mode
-   *
-   * @example
-   * proxy.setMode("block");
-   */
   setMode(mode: ProxyMode): void {
     this.config.mode = mode;
     if (this.wsReady && this.ws) {
@@ -484,16 +288,6 @@ export class ProxyClient {
     }
   }
 
-  /**
-   * Update proxy configuration at runtime.
-   *
-   * Only primitive fields can be updated (not wsEndpoint or sessionToken).
-   *
-   * @param partial - Partial configuration with fields to update
-   *
-   * @example
-   * proxy.updateConfig({ captureBody: true, batchSize: 100 });
-   */
   updateConfig(partial: Partial<Pick<ProxyConfig,
     "captureBody" | "maxBodyBytes" | "stripAuthHeaders" | "batchSize" | "flushIntervalMs" | "includePatterns" | "excludePatterns"
   >>): void {
@@ -504,19 +298,10 @@ export class ProxyClient {
     }
   }
 
-  /**
-   * Force an immediate flush of the event queue to the backend.
-   *
-   * @example
-   * await proxy.flush();
-   */
   async flush(): Promise<void> {
     await this._flush();
   }
 
-  // ===========================================================================
-  // INTERNAL: WebSocket management
-  // ===========================================================================
 
   private _connectWs(): void {
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
@@ -608,13 +393,10 @@ export class ProxyClient {
     }
   }
 
-  // ===========================================================================
-  // INTERNAL: Queue + flush
-  // ===========================================================================
 
   private _enqueue(event: ProxyEvent): void {
     if (this.queue.length >= RING_BUFFER_MAX) {
-      this.queue.shift(); // drop oldest
+      this.queue.shift(); 
     }
     this.queue.push(event);
   }
@@ -648,9 +430,6 @@ export class ProxyClient {
     }
   }
 
-  // ===========================================================================
-  // INTERNAL: Filtering + stats
-  // ===========================================================================
 
   private _shouldIntercept(url: string, protocol: ProxyProtocol): boolean {
     if (!this.config.protocols.includes(protocol)) return false;
@@ -694,9 +473,6 @@ export class ProxyClient {
   }
 }
 
-// =============================================================================
-// INTERNAL TYPES  (not exported — internal queue types)
-// =============================================================================
 
 interface RequestEvent {
   kind: "request";
@@ -748,9 +524,6 @@ interface ServerMessage {
   requestId?: string;
 }
 
-// =============================================================================
-// UTILS
-// =============================================================================
 
 function generateId(): string {
   return `prx_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -791,10 +564,6 @@ function stripHeaders(headers: Record<string, string>): Record<string, string> {
   return result;
 }
 
-/**
- * Simple glob matcher supporting * and ** wildcards.
- * Used for include/exclude URL pattern matching.
- */
 function matchGlob(str: string, pattern: string): boolean {
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")

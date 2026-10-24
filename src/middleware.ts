@@ -1,31 +1,11 @@
-/**
- * @fileoverview Express middleware helpers for integration plugins.
- *
- * @packageDocumentation
- * @module Middleware
- */
 
 import crypto from "crypto";
 import type { Request, Response, NextFunction } from "express";
 
-/** Default poll interval in milliseconds for long-running operations. */
 export const POLL_MS = 15_000;
 
-/** Maximum number of poll iterations before timing out. */
 export const MAX_POLLS = 40;
 
-/**
- * Middleware that sets standard security headers.
- *
- * Sets X-Content-Type-Options, X-Frame-Options, Referrer-Policy, and Cache-Control.
- *
- * @param _req - Express request object (unused)
- * @param res - Express response object
- * @param next - Express next function
- *
- * @example
- * app.use(securityHeaders);
- */
 export function securityHeaders(
   _req: Request,
   res: Response,
@@ -38,19 +18,6 @@ export function securityHeaders(
   next();
 }
 
-/**
- * Middleware that sets security headers compatible with Jira iframes.
- *
- * Uses SAMEORIGIN instead of DENY for X-Frame-Options to allow
- * Atlassian iframe embedding.
- *
- * @param _req - Express request object (unused)
- * @param res - Express response object
- * @param next - Express next function
- *
- * @example
- * app.use("/jira", securityHeadersJira);
- */
 export function securityHeadersJira(
   _req: Request,
   res: Response,
@@ -63,19 +30,6 @@ export function securityHeadersJira(
   next();
 }
 
-/**
- * Middleware that sets CORS headers based on allowed origins.
- *
- * Reads allowed origins from the CORS_ALLOWED_ORIGINS environment variable
- * (comma-separated). Handles OPTIONS preflight requests.
- *
- * @param req - Express request object
- * @param res - Express response object
- * @param next - Express next function
- *
- * @example
- * app.use(corsHeaders);
- */
 export function corsHeaders(
   req: Request,
   res: Response,
@@ -93,21 +47,6 @@ export function corsHeaders(
   next();
 }
 
-/**
- * Create a rate limiting middleware function.
- *
- * Uses an in-memory map keyed by IP address (respects X-Forwarded-For).
- * Automatically cleans up stale entries when the map exceeds maxMapSize.
- *
- * @param limit - Maximum requests within the window (default: 60)
- * @param windowMs - Time window in milliseconds (default: 60000)
- * @param maxMapSize - Maximum entries in the rate limit map (default: 5000)
- * @returns An Express middleware function
- *
- * @example
- * const rateLimit = makeRateLimiter(100, 60_000);
- * app.use("/api", rateLimit);
- */
 export function makeRateLimiter(
   limit = 60,
   windowMs = 60_000,
@@ -131,19 +70,6 @@ export function makeRateLimiter(
   };
 }
 
-/**
- * Middleware that validates Cloy webhook HMAC-SHA256 signatures.
- *
- * Reads the webhook secret from the CLOY_WEBHOOK_SECRET environment variable.
- * Missing secret always fails closed (503) — never skip verification.
- *
- * @param req - Express request object
- * @param res - Express response object
- * @param next - Express next function
- *
- * @example
- * app.post("/webhook", validateCloyWebhook, handler);
- */
 export function validateCloyWebhook(
   req: Request,
   res: Response,
@@ -175,21 +101,6 @@ export function validateCloyWebhook(
   next();
 }
 
-/**
- * Validate a scan target string.
- *
- * Rejects empty strings, strings over 2048 characters, and strings
- * containing control characters. For URLs, additionally rejects
- * private IP ranges and cloud metadata endpoints.
- *
- * @param t - The value to validate
- * @returns `true` if the target is valid, `false` otherwise
- *
- * @example
- * if (validateTarget(input)) {
- *   await client.startRun({ persona: "pentester", target: input });
- * }
- */
 export function validateTarget(t: unknown): t is string {
   if (typeof t !== "string" || t.length === 0 || t.length > 2048) return false;
   if (/[\x00-\x1f\x7f]/.test(t)) return false;
@@ -210,37 +121,11 @@ export function validateTarget(t: unknown): t is string {
   return true;
 }
 
-/**
- * Safely convert an error to a string, sanitizing sensitive information.
- *
- * Strips URLs and long base64-like tokens from error messages and
- * truncates to 200 characters.
- *
- * @param err - The error to convert
- * @returns A sanitized error message string
- *
- * @example
- * try { ... } catch (err) {
- *   console.error(safeErr(err));
- * }
- */
 export function safeErr(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
   return m.replace(/https?:\/\/\S+/g, "[url]").replace(/[A-Za-z0-9+/]{40,}/g, "[token]").slice(0, 200);
 }
 
-/**
- * Retry an async function with exponential backoff.
- *
- * @param fn - The async function to retry
- * @param attempts - Maximum number of attempts (default: 3)
- * @param delayMs - Base delay in milliseconds (default: 1000, doubles each retry)
- * @returns The result of the function on success
- * @throws The last error if all attempts fail
- *
- * @example
- * const data = await retry(() => fetchData(), 3, 1000);
- */
 export async function retry<T>(
   fn: () => Promise<T>,
   attempts = 3,

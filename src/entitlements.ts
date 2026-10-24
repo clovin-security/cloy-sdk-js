@@ -1,19 +1,4 @@
-/**
- * Modular entitlement helpers for SDK / sensor clients.
- *
- * Sellable modules surfaced to callers (never invent prices):
- *   - gateway
- *   - genai_session_dlp  (browser/client session DLP enforce)
- *   - rasp               (backend flag may be asvm_rasp)
- *
- * `entitled:false` on gateway client responses means genai_session_dlp is
- * monitor-only — not a hard failure. HTTP 403 with flag_key / "not enabled"
- * messages name the missing module without echoing secrets or tenant_id.
- *
- * @module entitlements
- */
 
-/** User-facing sellable module slugs. */
 export type EntitlementModule = "gateway" | "genai_session_dlp" | "rasp";
 
 export const ENTITLEMENT_MODULES: readonly EntitlementModule[] = [
@@ -22,7 +7,6 @@ export const ENTITLEMENT_MODULES: readonly EntitlementModule[] = [
   "rasp",
 ] as const;
 
-/** Map backend flag_key / aliases → user-facing module. */
 const FLAG_TO_MODULE: Record<string, EntitlementModule> = {
   gateway: "gateway",
   genai_session_dlp: "genai_session_dlp",
@@ -34,10 +18,6 @@ const FLAG_TO_MODULE: Record<string, EntitlementModule> = {
 const SECRETISH =
   /(bearer\s+[a-z0-9._\-+=\/]+|api[_-]?key|token|password|secret|authorization)/i;
 
-/**
- * Normalize a backend flag key or free-text error into a sellable module.
- * Returns null when the text does not identify gateway / genai_session_dlp / rasp.
- */
 export function normalizeEntitlementModule(
   raw: unknown,
 ): EntitlementModule | null {
@@ -45,7 +25,6 @@ export function normalizeEntitlementModule(
   const text = String(raw).trim().toLowerCase();
   if (!text) return null;
   if (FLAG_TO_MODULE[text]) return FLAG_TO_MODULE[text];
-  // Free-text backend messages (gateway register path).
   if (text.includes("genai_session_dlp") || text.includes("session dlp")) {
     return "genai_session_dlp";
   }
@@ -58,9 +37,6 @@ export function normalizeEntitlementModule(
   return null;
 }
 
-/**
- * Pull a safe, short detail string from an API body without secrets / tenant ids.
- */
 export function sanitizeEntitlementDetail(body: unknown): string {
   if (body == null) return "";
   if (typeof body === "string") {
@@ -81,9 +57,6 @@ export function sanitizeEntitlementDetail(body: unknown): string {
   return "";
 }
 
-/**
- * Detect which sellable module a 403 / error body is denying.
- */
 export function extractMissingModule(body: unknown): EntitlementModule | null {
   if (body == null) return null;
   if (typeof body === "string") {
@@ -115,7 +88,6 @@ export function extractMissingModule(body: unknown): EntitlementModule | null {
   );
 }
 
-/** Human-readable denial for logs / thrown errors (no secrets). */
 export function formatMissingModuleMessage(
   module: EntitlementModule,
   action = "request",
@@ -123,15 +95,10 @@ export function formatMissingModuleMessage(
   return `Missing module: ${module} — ${action} denied (fail-closed)`;
 }
 
-/**
- * Monitor-only notice when genai_session_dlp `entitled` is false/absent.
- * Enforce stays off; traffic continues in monitor mode.
- */
 export function formatMonitorOnlyMessage(): string {
   return "Missing module: genai_session_dlp — entitled=false, monitor-only";
 }
 
-/** Build a user-facing error line that names the module when known. */
 export function formatEntitlementHttpError(
   status: number,
   action: string,
@@ -160,7 +127,6 @@ function _clipSafe(value: string): string {
   if (SECRETISH.test(text)) {
     text = text.replace(SECRETISH, "[redacted]");
   }
-  // Never echo tenant identifiers from error payloads.
   text = text.replace(/tenant[_-]?id[=:\s]+[a-z0-9\-]+/gi, "tenant_id=[redacted]");
   return text.slice(0, 240);
 }

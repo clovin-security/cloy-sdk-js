@@ -1,16 +1,3 @@
-/**
- * @fileoverview Thin RASP sensor client (`/api/v1/rasp/*`).
- *
- * Remote sensor transport only — register, telemetry ingest, policy fetch,
- * and backend evaluate helpers. Does not install in-process hooks.
- *
- * Event payloads follow backend `rasp.schemas.RaspEvent` (snake_case JSON).
- * Extra top-level keys are rejected by the backend (`extra="forbid"`) — put
- * SOC fields under `metadata`.
- *
- * @packageDocumentation
- * @module RASP
- */
 
 import { randomUUID } from "node:crypto";
 import type { CloyAuthConfig } from "./types";
@@ -54,10 +41,6 @@ export interface RaspRegisterResponse {
   [key: string]: unknown;
 }
 
-/**
- * Telemetry event aligned with backend `RaspEvent` (forbid extras at top level).
- * DLP / identity / channel fields belong in `metadata`.
- */
 export interface RaspEvent {
   event_id: string;
   agent_id: string;
@@ -119,11 +102,6 @@ export interface DlpVerdictInput {
   metadata?: Record<string, unknown>;
 }
 
-/**
- * Build a `data_exfiltration` RaspEvent from a local DLP verdict so endpoint
- * sensors share the same SOC schema the browser gateway forwards via
- * `clientGatewayService._forwardDlpVerdictsToRasp`.
- */
 export function buildDlpRaspEvent(input: DlpVerdictInput): RaspEvent {
   const decision = String(input.decision || "allow").toLowerCase();
   const isBlock = decision === "block" || decision === "redact";
@@ -164,7 +142,6 @@ export function buildDlpRaspEvent(input: DlpVerdictInput): RaspEvent {
         findings: safeFindings.slice(0, 20),
         ...(input.metadata || {}),
       };
-      // Tenant is JWT-scoped — never embed a client override in RASP metadata.
       delete meta.tenant_id;
       delete meta.tenantId;
       return meta;
@@ -174,7 +151,6 @@ export function buildDlpRaspEvent(input: DlpVerdictInput): RaspEvent {
 
 export class RaspApiError extends Error {
   statusCode: number;
-  /** Sellable module denied when known (typically rasp). */
   missingModule: EntitlementModule | null;
 
   constructor(
@@ -189,13 +165,6 @@ export class RaspApiError extends Error {
   }
 }
 
-/**
- * Thin HTTP client for CLOY RASP backend APIs.
- *
- * Intended for language-specific remote sensors and sidecars that report
- * events to the same register/ingest/evaluate endpoints as the Python CLI
- * agent — without claiming in-process hook parity.
- */
 export class RaspSensorClient {
   private readonly auth: CloyAuthConfig;
   private readonly baseUrl: string;
@@ -212,7 +181,6 @@ export class RaspSensorClient {
     this.agentToken = config.agentToken;
   }
 
-  /** Scoped agent token returned by {@link register}. */
   getAgentToken(): string | undefined {
     return this.agentToken;
   }
@@ -277,7 +245,6 @@ export class RaspSensorClient {
     }
   }
 
-  /** POST /agents/register — never forwards client tenant_id (MUST §12). */
   async register(body: RaspRegisterRequest): Promise<RaspRegisterResponse> {
     const payload: Record<string, unknown> = {
       agent_id: body.agent_id,
@@ -293,7 +260,6 @@ export class RaspSensorClient {
       delete meta.tenantId;
       payload.metadata = meta;
     }
-    // Explicitly omit tenant_id / tenantId — tenant is JWT-scoped only.
     const data = await this.request<RaspRegisterResponse>(
       "POST",
       "/agents/register",
@@ -304,22 +270,18 @@ export class RaspSensorClient {
     return data;
   }
 
-  /** POST /telemetry */
   async ingestTelemetry(body: RaspTelemetryRequest): Promise<Record<string, unknown>> {
     return this.request("POST", "/telemetry", body);
   }
 
-  /** GET /policies — tenant from JWT only (MUST §12); no client tenant override. */
   async listPolicies(): Promise<Record<string, unknown>> {
     return this.request("GET", "/policies", undefined, { enabled: "true" });
   }
 
-  /** POST /ai/tool-call/evaluate */
   async evaluateToolCall(body: RaspEvaluateToolCallRequest): Promise<RaspEvaluateDecision> {
     return this.request("POST", "/ai/tool-call/evaluate", body);
   }
 
-  /** POST /ai/prompt/analyze */
   async analyzePrompt(text: string, context?: Record<string, unknown>): Promise<RaspEvaluateDecision> {
     return this.request("POST", "/ai/prompt/analyze", {
       text: text.slice(0, 8000),
@@ -327,7 +289,6 @@ export class RaspSensorClient {
     });
   }
 
-  /** Convenience: build + ingest a single DLP verdict as `data_exfiltration`. */
   async reportDlpVerdict(input: DlpVerdictInput): Promise<Record<string, unknown>> {
     const event = buildDlpRaspEvent(input);
     return this.ingestTelemetry({ agent_id: input.agentId, events: [event] });
