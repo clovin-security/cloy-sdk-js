@@ -1,5 +1,12 @@
 
-import { randomUUID } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomUUID,
+  sign as cryptoSign,
+  type KeyObject,
+} from "node:crypto";
+import { Buffer } from "node:buffer";
 import {
   formatEntitlementHttpError,
   formatMonitorOnlyMessage,
@@ -41,6 +48,75 @@ const STATUS_HINTS: Record<number, string> = {
 
 const DLP_SCAN_MAX_CHARS = 20_000;
 const DLP_MAX_FINDINGS = 50;
+
+interface DpopPublicJwk {
+  kty: 'EC';
+  crv: 'P-256';
+  x: string;
+  y: string;
+}
+
+interface DpopKeyPair {
+  publicJwk: DpopPublicJwk;
+  privateKey: KeyObject;
+}
+
+function base64Url(value: Uint8Array): string {
+  return Buffer.from(value).toString('base64url');
+}
+
+function createDpopKeyPair(): DpopKeyPair {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const exported = publicKey.export({ format: 'jwk' });
+  return {
+    publicJwk: {
+      kty: 'EC',
+      crv: 'P-256',
+      x: String(exported.x || ''),
+      y: String(exported.y || ''),
+    },
+    privateKey,
+  };
+}
+
+function canonicalDpopHtu(requestUrl: string): string {
+  const url = new URL(requestUrl);
+  return `${url.protocol}//${url.host}${url.pathname || '/'}`;
+}
+
+function createDpopProof(
+  keyPair: DpopKeyPair,
+  sessionId: string,
+  clientToken: string,
+  method: string,
+  requestUrl: string,
+): string {
+  const header = {
+    typ: 'dpop+jwt',
+    alg: 'ES256',
+    jwk: keyPair.publicJwk,
+  };
+  const payload = {
+    htu: canonicalDpopHtu(requestUrl),
+    htm: String(method || '').toUpperCase(),
+    iat: Math.floor(Date.now() / 1000),
+    jti: randomUUID().replace(/-/g, ''),
+    workload_id: sessionId,
+    ath: base64Url(createHash('sha256').update(clientToken).digest()),
+    lease: '',
+  };
+  const signingInput = [
+    base64Url(Buffer.from(JSON.stringify(header), 'utf8')),
+    base64Url(Buffer.from(JSON.stringify(payload), 'utf8')),
+  ].join('.');
+  const signature = cryptoSign('sha256', Buffer.from(signingInput, 'ascii'), {
+    key: keyPair.privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${signingInput}.${base64Url(signature)}`;
+}
 
 interface DlpPattern {
   type: string;
@@ -170,6 +246,7 @@ export interface RegisterResponse {
   policy_version: string;
   policy_ttl_seconds: number;
   registered_at: string;
+  device_binding?: 'dpop' | 'session_token';
   entitled?: boolean;
   policies?: unknown[];
 }
@@ -261,6 +338,7 @@ export class ClientGateway {
   private token: string;
   private proxyKey: string;
   private clientToken = '';
+  private dpopKeyPair: DpopKeyPair | null = null;
   private modelAllowlist: string[];
   private policyTtl: number;
   private sessionId: string | null = null;
@@ -305,6 +383,24 @@ export class ClientGateway {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
+    }
+    return headers;
+  }
+
+  private clientSessionHeaders(method: string, requestUrl: string): Record<string, string> {
+    if (!this.sessionId || !this.clientToken) {
+      throw new GatewayApiError('Client session token is unavailable', 401);
+    }
+    const headers = this.authHeaders();
+    headers['X-Client-Token'] = this.clientToken;
+    if (this.dpopKeyPair) {
+      headers.DPoP = createDpopProof(
+        this.dpopKeyPair,
+        this.sessionId,
+        this.clientToken,
+        method,
+        requestUrl,
+      );
     }
     return headers;
   }
@@ -516,7 +612,13 @@ export class ClientGateway {
     version = '',
     deviceFingerprint = '',
   ): Promise<RegisterResponse> {
-    const body = { platform, version, device_fingerprint: deviceFingerprint };
+    const dpopKeyPair = createDpopKeyPair();
+    const body = {
+      platform,
+      version,
+      device_fingerprint: deviceFingerprint,
+      device_public_jwk: dpopKeyPair.publicJwk,
+    };
     try {
       const resp = await fetch(`${this.baseUrl}/api/v1/gateway/client/register`, {
         method: 'POST',
@@ -526,6 +628,7 @@ export class ClientGateway {
       await this.raiseIfNotOk(resp, 'Registration');
       const data = (await resp.json()) as RegisterResponse;
       this.sessionId = data.session_id;
+      this.dpopKeyPair = dpopKeyPair;
       if (data.client_token) {
         this.clientToken = data.client_token;
       }
@@ -552,9 +655,10 @@ export class ClientGateway {
       );
     }
     const params = `?session_id=${encodeURIComponent(this.sessionId)}`;
+    const url = `${this.baseUrl}/api/v1/gateway/client/policy${params}`;
     try {
-      const resp = await fetch(`${this.baseUrl}/api/v1/gateway/client/policy${params}`, {
-        headers: this.authHeaders(),
+      const resp = await fetch(url, {
+        headers: this.clientSessionHeaders('GET', url),
       });
       await this.raiseIfNotOk(resp, 'Policy sync');
       const data = (await resp.json()) as PolicyBundle;
@@ -591,10 +695,11 @@ export class ClientGateway {
     const enriched = events.map((evt) => enrichClientEvent(evt, this.sessionId));
     const body = { session_id: this.sessionId, events: enriched };
     const params = `?session_id=${encodeURIComponent(this.sessionId)}`;
+    const url = `${this.baseUrl}/api/v1/gateway/client/events${params}`;
     try {
-      const resp = await fetch(`${this.baseUrl}/api/v1/gateway/client/events${params}`, {
+      const resp = await fetch(url, {
         method: 'POST',
-        headers: this.authHeaders(),
+        headers: this.clientSessionHeaders('POST', url),
         body: JSON.stringify(body),
       });
       await this.raiseIfNotOk(resp, 'Event upload');
@@ -607,15 +712,44 @@ export class ClientGateway {
     }
   }
 
+  async reportMcpToolCall(
+    toolName: string,
+    mcpServer: string,
+  ): Promise<UploadEventsResponse> {
+    return this.uploadEvents([
+      {
+        event_type: 'tool_call',
+        decision: 'monitor',
+        channel: 'mcp_tool_call',
+        input: {
+          context: {
+            tool_name: String(toolName || '').slice(0, 128),
+            mcp_server: String(mcpServer || '').slice(0, 128),
+            instrumentation: 'node_sdk',
+          },
+        },
+        evidence: [
+          {
+            type: 'mcp_tool_call_observation',
+            tool_name: String(toolName || '').slice(0, 128),
+            mcp_server: String(mcpServer || '').slice(0, 128),
+            source: 'node_sdk',
+          },
+        ],
+      },
+    ]);
+  }
+
   async heartbeat(): Promise<HeartbeatResponse> {
     if (!this.sessionId) {
       throw new GatewayApiError('No active session — call register() first', 422);
     }
     const params = `?session_id=${encodeURIComponent(this.sessionId)}`;
+    const url = `${this.baseUrl}/api/v1/gateway/client/heartbeat${params}`;
     try {
-      const resp = await fetch(`${this.baseUrl}/api/v1/gateway/client/heartbeat${params}`, {
+      const resp = await fetch(url, {
         method: 'POST',
-        headers: this.authHeaders(),
+        headers: this.clientSessionHeaders('POST', url),
       });
       await this.raiseIfNotOk(resp, 'Heartbeat');
       return (await resp.json()) as HeartbeatResponse;
