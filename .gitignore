@@ -3,3 +3,9 @@ dist/
 *.tgz
 *.log
 .DS_Store
+**/.DS_Store
+.serena/
+**/.serena/
+.cursor/
+**/.cursor/
+.playwright-mcp/
