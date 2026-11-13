@@ -29,6 +29,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@cloy-sdk-src": path.resolve(__dirname, "src"),
+      // The test hub's node_modules/vitest is a symlink to the frontend's vitest (a different major); keep specs on the runner's own copy.
+      vitest: path.resolve(__dirname, "node_modules/vitest"),
     },
   },
 });

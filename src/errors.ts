@@ -72,3 +72,29 @@ export function resolveCloyError(
       return new CloyApiError(message, statusCode, response);
   }
 }
+
+function stringifyErrorPart(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) return value;
+  if (value && typeof value === "object") {
+    const part = value as Record<string, unknown>;
+    const message = typeof part.message === "string" ? part.message : undefined;
+    const code = typeof part.code === "string" ? part.code : undefined;
+    if (message) return code ? `${code}: ${message}` : message;
+  }
+  return undefined;
+}
+
+/** Human-readable message for an API error body ({detail}, {message}, {error: string | {code, message}}), never "[object Object]". */
+export function describeApiError(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const b = body as Record<string, unknown>;
+  return stringifyErrorPart(b.detail) ?? stringifyErrorPart(b.message) ?? stringifyErrorPart(b.error) ?? fallback;
+}
+
+/** The SDK method has no API-key route on the platform (dashboard sessions only, or not implemented). */
+export class CloyNotSupportedError extends Error {
+  constructor(method: string) {
+    super(`${method} is not available with an API key: the platform has no API-key route for it (dashboard sessions only, or not implemented)`);
+    this.name = "CloyNotSupportedError";
+  }
+}

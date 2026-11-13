@@ -17,7 +17,7 @@ import type {
   PipelineTemplate,
 } from "./types";
 import { resolveAuthHeaders, isPipelineApiKey } from "./auth";
-import { CloyApiError, resolveCloyError } from "./errors";
+import { CloyApiError, CloyNotSupportedError, describeApiError, resolveCloyError } from "./errors";
 import { normalizePipelineRunRequest } from "./pipeline";
 
 export { CloyApiError } from "./errors";
@@ -169,7 +169,7 @@ export class CloyClient {
         this._emit("response", { method, path, statusCode: resp.status, durationMs: Date.now() - hookStartTime, requestId: this._lastRequestId });
         const json = await resp.json();
         if (!resp.ok) {
-          const errMsg = json?.detail || json?.message || json?.error || resp.statusText;
+          const errMsg = describeApiError(json, resp.statusText);
           this._emit("error", { method, path, statusCode: resp.status, error: errMsg, requestId: this._lastRequestId });
           throw resolveCloyError(errMsg, resp.status, json);
         }
@@ -497,38 +497,25 @@ export class CloyClient {
     unchanged: number;
     summary: { newCount: number; fixedCount: number; regressedCount: number };
   }> {
-    const resp = await this.request<{
-      baseline: string;
-      target: string;
-      newFindings: Finding[];
-      fixedFindings: Finding[];
-      regressedFindings: Finding[];
-      unchanged: number;
-      summary: { newCount: number; fixedCount: number; regressedCount: number };
-    }>("GET", `/runs/compare`, undefined, { runId1, runId2 });
-    return resp.data;
+    // No API-key route (/pipeline/runs/compare is read as a run id): see CloyNotSupportedError.
+    void runId1;
+    void runId2;
+    throw new CloyNotSupportedError("compareRuns");
   }
 
   async retryRun(runId: string, overrides?: Partial<PipelineRunRequest>): Promise<PipelineRunResponse> {
-    const resp = await this.request<PipelineRunResponse>(
-      "POST",
-      `/runs/${runId}/retry`,
-      overrides ?? {},
-    );
-    return resp.data;
+    void runId;
+    void overrides;
+    throw new CloyNotSupportedError("retryRun");
   }
 
   async exportFindings(
     runId: string,
     format: "json" | "csv" | "sarif" | "markdown" = "json",
   ): Promise<string> {
-    const resp = await this.request<{ content: string; format: string }>(
-      "GET",
-      `/runs/${runId}/export`,
-      undefined,
-      { format },
-    );
-    return resp.data.content;
+    void runId;
+    void format;
+    throw new CloyNotSupportedError("exportFindings");
   }
 
   async *iterRuns(options?: {
@@ -584,7 +571,7 @@ export class CloyClient {
         signal: controller.signal,
       });
       const json = await resp.json();
-      if (!resp.ok) throw resolveCloyError(json?.detail || resp.statusText, resp.status, json);
+      if (!resp.ok) throw resolveCloyError(describeApiError(json, resp.statusText), resp.status, json);
       return json.data ?? json;
     } finally {
       clearTimeout(timer);
