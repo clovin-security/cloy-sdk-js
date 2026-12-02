@@ -407,7 +407,10 @@ export class CloyClient {
     runId: string,
     update: { status?: string; source?: string; metadata?: Record<string, unknown> },
   ): Promise<void> {
-    await this.request('PATCH', `/runs/${runId}/status`, update);
+    // No backend route: the run lifecycle is owned by the pipeline service, a client cannot set a run's status.
+    void runId;
+    void update;
+    throw new CloyNotSupportedError("updateRunStatus");
   }
 
 

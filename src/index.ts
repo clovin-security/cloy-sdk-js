@@ -11,6 +11,7 @@ export {
 export { normalizePipelineRunRequest } from "./pipeline";
 
 export {
+  CloyNotSupportedError,
   PipelineLimitExceededError,
   SubscriptionRequiredError,
   InsufficientPermissionsError,
