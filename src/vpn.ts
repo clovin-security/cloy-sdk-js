@@ -250,6 +250,7 @@ export class VpnClient {
     return this.requireOperationSuccess(resp);
   }
 
+  /** @deprecated No backend route exists; always throws VpnApiError 501. */
   async testReachability(
     _providerId: string,
     _target: string,
@@ -261,6 +262,7 @@ export class VpnClient {
     );
   }
 
+  /** @deprecated No backend route exists; always throws VpnApiError 501. */
   async listRoutes(_providerId: string): Promise<never> {
     throw new VpnApiError(
       "VPN listRoutes is not available on /api/v1/integrations/vpn (no backend route)",
@@ -268,6 +270,7 @@ export class VpnClient {
     );
   }
 
+  /** @deprecated No backend route exists; always throws VpnApiError 501. */
   async removeRoute(_providerId: string, _cidr: string): Promise<never> {
     throw new VpnApiError(
       "VPN removeRoute is not available on /api/v1/integrations/vpn (no backend route)",
@@ -275,6 +278,7 @@ export class VpnClient {
     );
   }
 
+  /** @deprecated No backend route exists; always throws VpnApiError 501. */
   async getHealth(): Promise<never> {
     throw new VpnApiError(
       "VPN getHealth is not available — use healthCheck(providerId) → POST /health/{providerId}",

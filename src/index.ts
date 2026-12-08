@@ -1,6 +1,8 @@
 
 export { CloyClient, SDK_VERSION, SdkEvent, SdkEventHandler } from "./client";
 export { CloyApiError } from "./errors";
+export { createLogger, maskSecretText } from "./logger";
+export type { Logger, LogLevel, LogSink } from "./logger";
 export {
   resolveAuthHeaders,
   resolveMcpAuthHeaders,
@@ -93,6 +95,7 @@ export {
   PROXY_IDENTITY_REQUEST_SCHEMA,
   buildProxyIdentityHeaders,
   mergeProxyIdentityHeaders,
+  withProxyIdentity,
 } from "./proxyIdentity";
 export type { ProxyIdentityInput } from "./proxyIdentity";
 
@@ -213,3 +216,16 @@ export type {
 } from "./types";
 
 export { PERSONA_LABELS } from "./types";
+
+export { AgentsClient, SkillsClient, PersonasClient, AgentsApiError } from "./agents";
+export type {
+  AgentRunHandle,
+  AgentRunStatus,
+  AgentRunInput,
+  AgentRunOptions,
+  SkillInfo,
+  PersonaInfo,
+} from "./agents";
+
+export { toAnthropicTools, toOpenAITools } from "./providers";
+export type { SkillLike, ProviderAdapterOptions } from "./providers";

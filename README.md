@@ -1,4 +1,4 @@
-# @cloy/sdk — Clovin Security SDK v2.0.0
+# @cloy/sdk — Clovin Security SDK v2.0.1
 
 Shared TypeScript client for all Cloy plugins and integrations.
 
@@ -63,6 +63,12 @@ const mcp = new McpProtocolClient({ mcpToken: process.env.CLOY_MCP_TOKEN! });
 await mcp.initialize();
 const tools = await mcp.listTools();
 ```
+
+## Which credential goes where
+
+REST clients take a user JWT or a platform API key (`cloy_live_*`, `cloy_test_*`). They throw on a `cloy_mcp_*` token
+(only `McpProtocolClient` uses it) and on a `cloy_ext_*` token (extension WebSocket only). `ApiKeysClient`,
+`McpTokensClient` and `McpSessionClient` take a user JWT only. `ProxyClient` takes an extension token or a user JWT.
 
 ## Modules
 

@@ -19,6 +19,7 @@ import type {
 import { resolveAuthHeaders, isPipelineApiKey } from "./auth";
 import { CloyApiError, CloyNotSupportedError, describeApiError, resolveCloyError } from "./errors";
 import { normalizePipelineRunRequest } from "./pipeline";
+import { validateTarget } from "./targetValidation";
 
 export { CloyApiError } from "./errors";
 
@@ -198,19 +199,8 @@ export class CloyClient {
 
 
   async startRun(req: PipelineRunRequest): Promise<PipelineRunResponse> {
-    if (req.target && typeof req.target === 'string') {
-      try {
-        new URL(req.target);
-      } catch (urlErr: unknown) {
-        if (!(urlErr instanceof TypeError)) throw urlErr;
-        throw new Error(`Invalid target URL: ${req.target}`);
-      }
-      const hostname = new URL(req.target).hostname.toLowerCase();
-      if (['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname) ||
-          /^10\./.test(hostname) || /^192\.168\./.test(hostname) ||
-          /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) {
-        throw new Error('Target URL resolves to a private IP range - rejected for security');
-      }
+    if (req.target !== undefined && req.target !== null && !validateTarget(req.target)) {
+      throw new Error(`Invalid or unsafe target (malformed, private IP range or metadata endpoint):${String(req.target).slice(0, 200)}`);
     }
     const body = normalizePipelineRunRequest(req);
     const resp = await this.request<PipelineRunResponse>("POST", "/runs", body);

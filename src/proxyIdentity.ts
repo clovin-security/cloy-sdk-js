@@ -47,6 +47,7 @@ export interface ProxyIdentityInput {
   agentId?: string;
   runId?: string;
   traceId?: string;
+  dpopProof?: string;
 }
 
 export function buildProxyIdentityHeaders(input: ProxyIdentityInput): Record<string, string> {
@@ -72,6 +73,9 @@ export function buildProxyIdentityHeaders(input: ProxyIdentityInput): Record<str
   if (input.traceId) {
     headers["x-cloy-trace-id"] = String(input.traceId).trim();
   }
+  if (input.dpopProof) {
+    headers.DPoP = String(input.dpopProof).trim();
+  }
   return headers;
 }
 
@@ -83,4 +87,32 @@ export function mergeProxyIdentityHeaders(
     return { ...base };
   }
   return { ...buildProxyIdentityHeaders(identity), ...base };
+}
+
+/**
+ * Wrap a fetch implementation so every call carries the proxy identity
+ * headers. Headers already on the request win. Nothing is added when
+ * `workloadId` is empty. `identity` may be a function so a lease or DPoP
+ * proof can be refreshed per call.
+ */
+export function withProxyIdentity(
+  baseFetch: typeof fetch,
+  identity: ProxyIdentityInput | (() => ProxyIdentityInput),
+): typeof fetch {
+  return (input: RequestInfo | URL, init?: RequestInit) => {
+    const resolved = typeof identity === "function" ? identity() : identity;
+    const existing: Record<string, string> = {};
+    new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).forEach(
+      (value, key) => {
+        existing[key] = value;
+      },
+    );
+    const lowered = new Set(Object.keys(existing).map((k) => k.toLowerCase()));
+    const merged = mergeProxyIdentityHeaders({}, resolved);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (const [key, value] of Object.entries(merged)) {
+      if (!lowered.has(key.toLowerCase())) headers.set(key, value);
+    }
+    return baseFetch(input, { ...init, headers });
+  };
 }

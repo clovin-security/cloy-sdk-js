@@ -1,7 +1,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { CloyAuthConfig } from "./types";
-import { resolveAuthHeaders } from "./auth";
+import { assertRestCredential, resolveAuthHeaders } from "./auth";
 import {
   formatEntitlementHttpError,
   type EntitlementModule,
@@ -20,7 +20,8 @@ const RASP_STATUS_HINTS: Record<number, string> = {
 
 export type RaspMode = "monitor" | "enforce";
 export type RaspLanguage = "python" | "nodejs" | "java" | "dotnet" | "go" | "sidecar" | "ebpf";
-export type RaspAction = "monitor" | "block" | "alert" | "quarantine";
+/** Mirrors backend RaspAction; any other value is stored as "monitor". */
+export type RaspAction = "monitor" | "block" | "terminate";
 
 export interface RaspRegisterRequest {
   agent_id: string;
@@ -175,6 +176,7 @@ export class RaspSensorClient {
     if (!config.bearerToken && !config.apiKey) {
       throw new Error("RaspSensorClient requires bearerToken or apiKey");
     }
+    assertRestCredential(config);
     this.auth = config;
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;

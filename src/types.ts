@@ -437,10 +437,12 @@ export interface TailscaleAuthKeyRequest {
 
 export type ProxyMode =
   | "intercept"    
-  | "inspect"      
+  /** @deprecated The browser extension rejects this mode (removed 2026-12-02); kept for older callers. */
+  | "inspect"
   | "forward"      
   | "block"
-  | "replay";      
+  /** @deprecated The browser extension rejects this mode (removed 2026-12-02); kept for older callers. */
+  | "replay";
 
 export type ProxyProtocol = "http" | "https" | "websocket" | "grpc";
 

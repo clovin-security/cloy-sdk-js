@@ -1,4 +1,5 @@
 
+import { isMcpToken, isPipelineApiKey } from "./auth";
 import type {
   ProxyConfig,
   ProxiedRequest,
@@ -39,6 +40,10 @@ const DEFAULT_EXCLUDE_PATTERNS = [
 ];
 
 
+/**
+ * @experimental Local interceptor; only `block` mode applies rules (declarativeNetRequest
+ * in the browser extension). `inspect` and `replay` modes are accepted but do not decode bodies or replay.
+ */
 export class ProxyClient {
   private config: Required<ProxyConfig>;
   private ws: WebSocket | null = null;
@@ -87,6 +92,10 @@ export class ProxyClient {
   start(): void {
     if (!this.config.sessionToken?.trim()) {
       throw new Error("ProxyClient.start requires sessionToken (extension auth)");
+    }
+    const token = this.config.sessionToken.trim();
+    if (isMcpToken(token) || isPipelineApiKey(token)) {
+      throw new Error("ProxyClient takes an extension token (cloy_ext_*) or a user JWT, not an MCP token or API key");
     }
     this._connectWs();
     this.flushTimer = setInterval(() => this._flush(), this.config.flushIntervalMs);

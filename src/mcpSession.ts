@@ -1,7 +1,7 @@
 
 import { CloyApiError } from "./errors";
 import type { CloyAuthConfig } from "./types";
-import { resolveAuthHeaders } from "./auth";
+import { assertSessionCredential, resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
@@ -74,6 +74,7 @@ export class McpSessionClient {
     if (!config.bearerToken?.trim()) {
       throw new Error("McpSessionClient requires bearerToken (JWT)");
     }
+    assertSessionCredential("McpSessionClient", config.bearerToken);
     this.auth = { ...config, bearerToken: config.bearerToken.trim() };
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;

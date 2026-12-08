@@ -1,7 +1,7 @@
 
 import { CloyApiError, SDK_VERSION } from "./client";
 import type { CloyAuthConfig } from "./types";
-import { resolveAuthHeaders } from "./auth";
+import { assertSessionCredential, resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
@@ -80,6 +80,7 @@ export class ApiKeysClient {
     if (!config.bearerToken?.trim()) {
       throw new Error("ApiKeysClient requires bearerToken (JWT)");
     }
+    assertSessionCredential("ApiKeysClient", config.bearerToken);
     this.auth = config;
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;

@@ -644,6 +644,60 @@ export class ClientGateway {
     }
   }
 
+  /** Read one gateway HITL approval (`GET /api/v1/gateway/hitl/{id}/status`). */
+  async getApprovalStatus(approvalId: string): Promise<Record<string, unknown>> {
+    const id = String(approvalId || '').trim();
+    if (!id) {
+      throw new GatewayApiError('approval id is required', 422);
+    }
+    const url = `${this.baseUrl}/api/v1/gateway/hitl/${encodeURIComponent(id)}/status`;
+    const resp = await fetch(url, { headers: this.authHeaders() });
+    await this.raiseIfNotOk(resp, 'HITL approval status');
+    const data = (await resp.json()) as unknown;
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  }
+
+  /**
+   * Poll a deferred call's approval until a human decides, failing closed. Only `approved` allows resending the
+   * original request once; rejected, expired, already consumed, unknown, timeout and repeated read failures do not.
+   */
+  async waitForApproval(
+    approvalId: string,
+    opts: { timeoutMs?: number; pollMs?: number; maxPollMs?: number } = {},
+  ): Promise<{ outcome: 'approved' | 'rejected' | 'expired' | 'timeout' | 'unavailable'; approval: Record<string, unknown>; error?: string }> {
+    const deadline = Date.now() + Math.max(0, opts.timeoutMs ?? 300_000);
+    const maxPoll = opts.maxPollMs ?? 15_000;
+    let delay = Math.max(50, opts.pollMs ?? 2_000);
+    let failures = 0;
+    let last: Record<string, unknown> = {};
+    for (;;) {
+      try {
+        last = await this.getApprovalStatus(approvalId);
+        failures = 0;
+        const status = String(last.status ?? '').trim().toLowerCase();
+        if (status === 'approved') {
+          return last.consumed === true
+            ? { outcome: 'rejected', approval: last, error: 'approval already used' }
+            : { outcome: 'approved', approval: last };
+        }
+        if (status === 'rejected' || status === 'denied' || status === 'expired') {
+          return { outcome: status === 'expired' ? 'expired' : 'rejected', approval: last };
+        }
+      } catch (exc) {
+        const code = exc instanceof GatewayApiError ? exc.statusCode : 0;
+        failures += 1;
+        if ([401, 403, 404, 422].includes(code) || failures >= 3) {
+          return { outcome: 'unavailable', approval: last, error: String((exc as Error)?.message ?? exc).slice(0, 200) };
+        }
+      }
+      if (Date.now() + delay > deadline) {
+        return { outcome: 'timeout', approval: last };
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(maxPoll, Math.round(delay * 1.5));
+    }
+  }
+
   async getPolicy(): Promise<PolicyBundle> {
     if (!this.isPolicyStale() && this.policyCache) {
       return this.policyCache;

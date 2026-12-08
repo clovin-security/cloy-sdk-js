@@ -1,4 +1,5 @@
 
+import { assertRestCredential } from "./auth";
 import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
@@ -57,6 +58,7 @@ export class FindingRoutesClient {
     onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   }) {
     if (!config.bearerToken?.trim()) throw new Error("Bearer token is required");
+    assertRestCredential(config);
     this.token = config.bearerToken.trim();
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
@@ -66,6 +68,7 @@ export class FindingRoutesClient {
 
   setToken(token: string): void {
     if (!token?.trim()) throw new Error("Bearer token is required");
+    assertRestCredential({ bearerToken: token });
     this.token = token.trim();
   }
 

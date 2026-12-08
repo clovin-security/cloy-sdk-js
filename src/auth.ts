@@ -23,11 +23,34 @@ export function isExtensionToken(token: string): boolean {
   return Boolean(token) && token.startsWith("cloy_ext_");
 }
 
+/** REST routes accept a user JWT or a platform key; MCP and extension tokens are for their own endpoints. */
+export function assertRestCredential(
+  config: Partial<Pick<CloyAuthConfig, "apiKey" | "bearerToken">>,
+): void {
+  for (const value of [config.apiKey?.trim(), config.bearerToken?.trim()]) {
+    if (!value) continue;
+    if (isMcpToken(value)) {
+      throw new Error("A cloy_mcp_* token works only with McpProtocolClient; use a user JWT or a platform API key");
+    }
+    if (isExtensionToken(value)) {
+      throw new Error("A cloy_ext_* extension token works only on the extension WebSocket; use a user JWT or a platform API key");
+    }
+  }
+}
+
+/** Clients for person actions (keys, MCP tokens, MCP session) need the signed-in user's JWT. */
+export function assertSessionCredential(client: string, bearerToken: string): void {
+  if (bearerToken.trim().startsWith("cloy_")) {
+    throw new Error(`${client} requires a user JWT; cloy_* keys and tokens are not accepted`);
+  }
+}
+
 export function resolveAuthHeaders(
   config: Partial<Pick<CloyAuthConfig, "apiKey" | "bearerToken">>,
 ): Record<string, string> {
   const apiKey = config.apiKey?.trim();
   const bearer = config.bearerToken?.trim();
+  assertRestCredential(config);
 
   if (bearer && !isPipelineApiKey(bearer)) {
     return { Authorization: `Bearer ${bearer}` };

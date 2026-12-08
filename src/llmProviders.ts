@@ -1,4 +1,5 @@
 
+import { assertRestCredential } from "./auth";
 import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
@@ -17,7 +18,9 @@ export type LlmProvider =
   | "deepinfra"
   | "cerebras"
   | "openrouter"
-  | "aws_bedrock";
+  | "aws_bedrock"
+  // Any other slug the server's provider catalogue lists (see listProviders).
+  | (string & {});
 
 export interface LlmProviderKey {
   provider: LlmProvider;
@@ -26,6 +29,8 @@ export interface LlmProviderKey {
   addedAt: string;
   lastUsedAt?: string;
   model?: string;
+  /** Returned by upsertKey when the server refused a tool request: tool agents will not run on it. */
+  toolCallingWarning?: string;
 }
 
 export interface LlmUsageStats {
@@ -63,6 +68,7 @@ export class LlmProvidersClient {
     timeout?: number;
   }) {
     if (!config.bearerToken?.trim()) throw new Error("Bearer token is required");
+    assertRestCredential(config);
     this.token = config.bearerToken.trim();
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
@@ -70,6 +76,7 @@ export class LlmProvidersClient {
 
   setToken(token: string): void {
     if (!token?.trim()) throw new Error("Bearer token is required");
+    assertRestCredential({ bearerToken: token });
     this.token = token.trim();
   }
 
@@ -154,6 +161,8 @@ export class LlmProvidersClient {
       name: string;
       models: string[];
       requiredFields: string[];
+      /** Set when the installation has the provider switched off. */
+      disabledReason?: string;
     }>;
   }> {
     return this.request("GET", "/supported");

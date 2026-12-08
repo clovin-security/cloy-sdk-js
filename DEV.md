@@ -10,7 +10,7 @@
 | Field | Value |
 |-------|-------|
 | Package name | `@cloy/sdk` |
-| Current version | `2.0.0` |
+| Current version | `2.0.1` |
 | Entry point | `dist/index.js` |
 | Types | `dist/index.d.ts` |
 | License | MIT |
@@ -48,7 +48,7 @@ npm publish --access public
 ```
 
 > Until published, consumers use `"@cloy/sdk": "file:../../../../cloy-sdk-js"` from
-> `cloy-plugins/integrations/*/*/`. After publish, pin `"@cloy/sdk": "^2.0.0"`.
+> `cloy-plugins/integrations/*/*/`. After publish, pin `"@cloy/sdk": "^2.0.1"`.
 
 ---
 
@@ -66,7 +66,11 @@ npm publish --access public
 
 ## Version History
 
-### [2.0.0] — current
+### [2.0.1] — current
+
+- Rebuilt and republished packet (`releases/sdk`, `.sdk-packet-dist`); no API change
+
+### [2.0.0]
 
 - Platform key prefixes (`cloy_live_*` / `cloy_test_*`) + MCP / extension clients
 - Typed API errors, SSE wait with logged polling continuation
