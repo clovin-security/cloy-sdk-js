@@ -15,7 +15,7 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "2.0.1";
+const SDK_VERSION = "1.0.0";
 
 const BASE_PATH = "/api/v1/integrations/vpn";
 

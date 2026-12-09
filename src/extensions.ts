@@ -14,7 +14,7 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "2.0.1";
+const SDK_VERSION = "1.0.0";
 
 const BASE_PATH = "/api/v1/integrations/extensions";
 
@@ -22,6 +22,8 @@ const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
+
+const NO_REMOTE_COMMANDS = "The extensions API has no remote browser commands";
 
 export class ExtensionsClient {
   private readonly baseUrl: string;
@@ -146,7 +148,7 @@ export class ExtensionsClient {
   }
 
   async terminateSession(sessionId: string): Promise<void> {
-    await this.request("POST", `/sessions/${sessionId}/end`);
+    await this.request("DELETE", `/sessions/${sessionId}`);
   }
 
   async listSessions(tenantId: string): Promise<{ sessions: Record<string, unknown>[]; total: number }> {
@@ -163,11 +165,9 @@ export class ExtensionsClient {
 
 
   async logActivity(sessionId: string, events: ActivityEvent[]): Promise<{ logged: number }> {
-    const resp = await this.request<{ logged: number }>(
-      "POST",
-      `/sessions/${sessionId}/activity`,
-      { events },
-    );
+    const resp = await this.request<{ logged: number }>("POST", "/activity", {
+      events: events.map((event) => ({ ...event, sessionId })),
+    });
     return resp.data;
   }
 
@@ -211,23 +211,19 @@ export class ExtensionsClient {
 
 
   async triggerAgentRun(sessionId: string, req: ExtensionAgentRunRequest): Promise<ExtensionAgentRunStatus> {
-    const resp = await this.request<ExtensionAgentRunStatus>(
-      "POST",
-      `/sessions/${sessionId}/agent-run`,
-      req,
-    );
+    const resp = await this.request<ExtensionAgentRunStatus>("POST", "/agents/run", { ...req, sessionId });
     return resp.data;
   }
 
-  async getAgentRunStatus(sessionId: string, runId: string): Promise<ExtensionAgentRunStatus> {
+  async getAgentRunStatus(_sessionId: string, runId: string): Promise<ExtensionAgentRunStatus> {
     const resp = await this.request<ExtensionAgentRunStatus>(
       "GET",
-      `/sessions/${sessionId}/agent-runs/${runId}`,
+      `/agents/${runId}/status`,
     );
     return resp.data;
   }
 
-  async getAgentRunResults(sessionId: string, runId: string): Promise<{
+  async getAgentRunResults(_sessionId: string, runId: string): Promise<{
     runId: string;
     status: string;
     persona: string;
@@ -244,12 +240,12 @@ export class ExtensionsClient {
       findings: Record<string, unknown>[];
       findingsCount: number;
       completedAt?: string;
-    }>("GET", `/sessions/${sessionId}/agent-runs/${runId}`);
+    }>("GET", `/agents/${runId}/results`);
     return resp.data;
   }
 
-  async cancelAgentRun(sessionId: string, runId: string): Promise<void> {
-    await this.request("POST", `/sessions/${sessionId}/agent-runs/${runId}/cancel`);
+  async cancelAgentRun(_sessionId: string, runId: string): Promise<void> {
+    await this.request("POST", `/agents/${runId}/cancel`);
   }
 
   async runAndWait(
@@ -312,14 +308,17 @@ export class ExtensionsClient {
       eventId: string;
       status: string;
       sessionRevoked: boolean;
-    }>("POST", `/sessions/${sessionId}/security-report`, report);
+    }>("POST", "/security/report", { ...report, sessionId });
     return resp.data;
   }
 
 
   async getSession(sessionId: string): Promise<ExtensionSession> {
-    const resp = await this.request<ExtensionSession>("GET", `/sessions/${sessionId}`);
-    return resp.data;
+    // A listed session is the stored record: its id column is the session id, and it never carries the token.
+    const resp = await this.request<{ sessions: (ExtensionSession & { id: string })[] }>("GET", "/sessions");
+    const found = resp.data.sessions.find((session) => session.id === sessionId);
+    if (!found) throw new ExtensionsApiError(`Session not found: ${sessionId}`, 404);
+    return { ...found, sessionId };
   }
 
 
@@ -328,12 +327,7 @@ export class ExtensionsClient {
     action: string,
     params: Record<string, unknown> = {},
   ): Promise<{ commandId: string; status: string; result?: unknown }> {
-    const resp = await this.request<{ commandId: string; status: string; result?: unknown }>(
-      "POST",
-      `/sessions/${sessionId}/command`,
-      { action, params },
-    );
-    return resp.data;
+    throw new ExtensionsApiError(NO_REMOTE_COMMANDS, 501);
   }
 
   async sendCommandAndWait(
@@ -342,22 +336,7 @@ export class ExtensionsClient {
     params: Record<string, unknown> = {},
     timeoutMs = 30_000,
   ): Promise<unknown> {
-    const cmd = await this.sendCommand(sessionId, action, params);
-    if (cmd.result !== undefined) return cmd.result;
-
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      await sleep(1_000);
-      const poll = await this.request<{ commandId: string; status: string; result?: unknown }>(
-        "GET",
-        `/sessions/${sessionId}/command/${cmd.commandId}`,
-      );
-      if (poll.data.status === "completed") return poll.data.result;
-      if (poll.data.status === "failed") {
-        throw new ExtensionsApiError(`Command ${action} failed`, 0, poll.data);
-      }
-    }
-    throw new ExtensionsApiError(`Command ${action} timed out after ${timeoutMs}ms`, 0);
+    throw new ExtensionsApiError(NO_REMOTE_COMMANDS, 501);
   }
 
   async navigate(
@@ -495,14 +474,7 @@ export class ExtensionsClient {
     firstEventAt: string;
     lastEventAt: string;
   }> {
-    const resp = await this.request<{
-      sessionId: string;
-      totalEvents: number;
-      byType: Record<string, number>;
-      firstEventAt: string;
-      lastEventAt: string;
-    }>("GET", `/sessions/${sessionId}/activity-summary`);
-    return resp.data;
+    throw new ExtensionsApiError("The API has no activity summary; use queryActivity({ sessionId })", 501);
   }
 
 
@@ -512,18 +484,7 @@ export class ExtensionsClient {
     limit?: number;
     offset?: number;
   }): Promise<{ runs: ExtensionAgentRunStatus[]; total: number }> {
-    const query: Record<string, string> = {};
-    if (options?.status) query.status = options.status;
-    if (options?.sessionId) query.sessionId = options.sessionId;
-    if (options?.limit !== undefined) query.limit = String(options.limit);
-    if (options?.offset !== undefined) query.offset = String(options.offset);
-    const resp = await this.request<{ runs: ExtensionAgentRunStatus[]; total: number }>(
-      "GET",
-      "/agents/runs",
-      undefined,
-      query,
-    );
-    return resp.data;
+    throw new ExtensionsApiError("The API has no run list; keep run ids and use getAgentRunStatus", 501);
   }
 
 

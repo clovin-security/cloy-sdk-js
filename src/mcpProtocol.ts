@@ -12,7 +12,7 @@ const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
   "2024-11-05",
 ] as const;
 
-const SDK_VERSION = "2.0.1";
+const SDK_VERSION = "1.0.0";
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;

@@ -122,7 +122,8 @@ export type {
   LlmUsageLog,
 } from "./llmProviders";
 
-export { EnterpriseInfraClient, EnterpriseInfraApiError } from "./enterpriseInfra";
+export { EnterpriseInfraClient, EnterpriseInfraApiError, CONNECTOR_CATEGORIES } from "./enterpriseInfra";
+export type { ConnectorCategory } from "./enterpriseInfra";
 
 export { RaspSensorClient, RaspApiError, buildDlpRaspEvent } from "./rasp";
 export { IdentityAdminClient } from "./identity";

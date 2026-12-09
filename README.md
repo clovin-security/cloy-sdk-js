@@ -1,16 +1,16 @@
-# @cloy/sdk — Clovin Security SDK v2.0.1
+# @cloy/sdk — Clovin Security SDK v1.0.0
 
-Shared TypeScript client for all Cloy plugins and integrations.
+[![npm](https://img.shields.io/npm/v/@cloy/sdk.svg)](https://www.npmjs.com/package/@cloy/sdk)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**SSOT location:** `CLOVIN/CLOY/plugin-zone/cloy-sdk-js`  
-(Legacy umbrella `plugin-zone/cloy-sdk/` was removed — do not recreate it.)
+TypeScript client for the Clovin Security (CLOY) platform.
+
+Source: <https://github.com/clovin-security/cloy-sdk-js>
 
 ## Installation
 
 ```bash
 npm install @cloy/sdk
-# Monorepo (from cloy-plugins/integrations/*/*/):
-#   "@cloy/sdk": "file:../../../../cloy-sdk-js"
 ```
 
 ## Quick start
@@ -79,9 +79,7 @@ REST clients take a user JWT or a platform API key (`cloy_live_*`, `cloy_test_*`
 - **`CollaborationClient`**, **`EnterpriseInfraClient`**, **`SiemClient`**, **`WebhooksClient`**, **`McpClient`**
 - **`normalizePipelineRunRequest`**, **`resolveAuthHeaders`**, Express **`middleware`**
 
-See [SDK-CONNECTIONS.md](../../../00-A-DOCS/MODULES/APP/PLUGINS/SDK-CONNECTIONS.md) for the credential and webhook matrix.
-
-Full reference: [TYPESCRIPT-SDK.md](../../../00-A-DOCS/MODULES/APP/PLUGINS/TYPESCRIPT-SDK.md)
+Documentation: <https://docs.clovinsec.com/sdk>
 
 ## Development
 

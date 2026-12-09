@@ -148,7 +148,7 @@ export class CollaborationClient {
   ): Promise<{ scans: ScanResult[]; total: number }> {
     return this.request(
       "GET",
-      `/connectors/${connectorId}/history`,
+      `/connectors/${connectorId}/audit-history`,
       undefined,
       { limit: String(limit) },
     );

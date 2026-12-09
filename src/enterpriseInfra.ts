@@ -35,6 +35,36 @@ export interface InfraScanResult {
   error?: string;
 }
 
+/** One route set per category: `/api/v1/integrations/{category}/…`. */
+export const CONNECTOR_CATEGORIES = [
+  "app-security",
+  "backup-storage",
+  "cicd",
+  "collaboration",
+  "config-mgmt",
+  "container-registry",
+  "container-security",
+  "dlp",
+  "email-security",
+  "endpoint-security",
+  "firewall-waf",
+  "iam",
+  "mdm",
+  "sase",
+  "secret-management",
+  "servers",
+  "servers-databases-compliance",
+  "siem",
+  "soar",
+  "soar-cnapp-vm",
+  "threat-intel",
+  "ticketing",
+  "virtualization",
+  "vpn",
+  "vulnerability-management",
+] as const;
+export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
+
 export class EnterpriseInfraApiError extends CloyApiError {}
 
 export class EnterpriseInfraClient {
@@ -66,7 +96,7 @@ export class EnterpriseInfraClient {
     body?: unknown,
     query?: Record<string, string>,
   ): Promise<T> {
-    let url = `${this.baseUrl}/api/v1/integrations/enterprise-infra${path}`;
+    let url = `${this.baseUrl}/api/v1/integrations${path}`;
     if (query) {
       const qs = new URLSearchParams(query).toString();
       if (qs) url += `?${qs}`;
@@ -110,66 +140,61 @@ export class EnterpriseInfraClient {
   }
 
   async listCategories(): Promise<{ categories: string[] }> {
-    return this.request("GET", "/categories");
+    return { categories: [...CONNECTOR_CATEGORIES] };
   }
 
-  async listConnectors(options?: {
-    category?: string;
-  }): Promise<{ connectors: InfraConnector[]; total: number }> {
-    const q: Record<string, string> = {};
-    if (options?.category) q.category = options.category;
-    return this.request("GET", "/connectors", undefined, q);
+  async listConnectors(category: ConnectorCategory): Promise<{ connectors: InfraConnector[]; total: number }> {
+    return this.request("GET", `/${category}/connectors`);
   }
 
-  async getConnector(connectorId: string): Promise<InfraConnector> {
-    return this.request("GET", `/connectors/${connectorId}`);
+  async getConnector(category: ConnectorCategory, connectorId: string): Promise<InfraConnector> {
+    return this.request("GET", `/${category}/connectors/${connectorId}`);
   }
 
   async saveConnector(
+    category: ConnectorCategory,
     connectorId: string,
     credentials: Record<string, unknown>,
   ): Promise<InfraConnectorStatus> {
-    return this.request("POST", `/connectors/${connectorId}`, { credentials });
+    return this.request("POST", `/${category}/connectors/${connectorId}`, { credentials });
   }
 
-  async removeConnector(connectorId: string): Promise<void> {
-    await this.request("DELETE", `/connectors/${connectorId}`);
+  async removeConnector(category: ConnectorCategory, connectorId: string): Promise<void> {
+    await this.request("DELETE", `/${category}/connectors/${connectorId}`);
   }
 
-  async testConnector(connectorId: string): Promise<{
+  async testConnector(category: ConnectorCategory, connectorId: string): Promise<{
     success: boolean;
+    message?: string;
     latencyMs?: number;
-    permissions?: Record<string, boolean>;
-    error?: string;
   }> {
-    return this.request("POST", `/connectors/${connectorId}/test`);
+    return this.request("POST", `/${category}/connectors/${connectorId}/test`);
   }
 
+  /** Only categories with a scan route accept it (today: `collaboration`). */
   async triggerScan(
+    category: ConnectorCategory,
     connectorId: string,
     options?: Record<string, unknown>,
   ): Promise<InfraScanResult> {
-    return this.request("POST", `/connectors/${connectorId}/scan`, options ?? {});
+    return this.request("POST", `/${category}/connectors/${connectorId}/scan`, options ?? {});
   }
 
   async getScanHistory(
+    category: ConnectorCategory,
     connectorId: string,
-    limit = 20,
+    options?: { limit?: number },
   ): Promise<{ scans: InfraScanResult[]; total: number }> {
-    return this.request(
-      "GET",
-      `/connectors/${connectorId}/history`,
-      undefined,
-      { limit: String(limit) },
-    );
+    return this.request("GET", `/${category}/connectors/${connectorId}/audit-history`, undefined, {
+      limit: String(options?.limit ?? 20),
+    });
   }
 
-  async getHealth(): Promise<{
+  async getHealth(category: ConnectorCategory): Promise<{
     healthy: number;
     degraded: number;
     offline: number;
-    connectors: InfraConnectorStatus[];
   }> {
-    return this.request("GET", "/health");
+    return this.request("GET", `/${category}/health`);
   }
 }

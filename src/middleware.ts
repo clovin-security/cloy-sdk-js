@@ -70,6 +70,22 @@ export function makeRateLimiter(
   };
 }
 
+const WEBHOOK_MAX_AGE_SECONDS = 900;
+
+/**
+ * What Cloy signed. A run callback sends `X-Cloy-Signature` over the body; a registered webhook sends
+ * `X-Webhook-Signature` over `<X-Webhook-Timestamp>.<body>`. Both are `sha256=<hex>`. Null when neither is usable.
+ */
+function signedContent(headers: Request["headers"], raw: Buffer): { signature: string; content: Buffer } | null {
+  const callback = headers["x-cloy-signature"] as string | undefined;
+  if (callback) return { signature: callback.replace(/^sha256=/, ""), content: raw };
+  const registered = headers["x-webhook-signature"] as string | undefined;
+  const timestamp = headers["x-webhook-timestamp"] as string | undefined;
+  if (!registered || !timestamp || !/^\d+$/.test(timestamp)) return null;
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > WEBHOOK_MAX_AGE_SECONDS) return null;
+  return { signature: registered.replace(/^sha256=/, ""), content: Buffer.concat([Buffer.from(`${timestamp}.`), raw]) };
+}
+
 export function validateCloyWebhook(
   req: Request,
   res: Response,
@@ -80,10 +96,15 @@ export function validateCloyWebhook(
     res.status(503).json({ error: "Webhook endpoint unavailable — CLOY_WEBHOOK_SECRET not configured" });
     return;
   }
-  const sig = (req.headers["x-cloy-signature"] as string) ?? "";
   const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
   const raw: Buffer = rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
-  const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
+  const signed = signedContent(req.headers, raw);
+  if (!signed) {
+    res.status(401).json({ error: "Invalid webhook signature" });
+    return;
+  }
+  const sig = signed.signature;
+  const expected = crypto.createHmac("sha256", secret).update(signed.content).digest("hex");
   try {
     const sigBuf = Buffer.from(sig, "hex");
     const expectedBuf = Buffer.from(expected, "hex");
