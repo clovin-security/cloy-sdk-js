@@ -1,11 +1,11 @@
 
+import { sdkHeaders } from "./sdkInfo";
 import { CloyApiError } from "./client";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "1.0.0";
 
 export interface SiemStatus {
   platform: string;
@@ -78,7 +78,7 @@ export class SiemClient {
         headers: {
           ...resolveAuthHeaders(this.auth),
           "Content-Type": "application/json",
-          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+          ...sdkHeaders(),
           "X-Cloy-Request-Id": randomToken(16),
         },
         body: body ? JSON.stringify(body) : undefined,

@@ -20,7 +20,7 @@ export type LogSink = (line: string, level: LogLevel) => void;
 const ORDER: Record<LogLevel | "silent", number> = { debug: 10, info: 20, warn: 30, error: 40, silent: 99 };
 const SECRET_KEY = /(token|secret|password|passwd|authorization|api[-_]?key|apikey|cookie|signature|credential)/i;
 const SECRET_TEXT: Array<[RegExp, string]> = [
-  [/\b(cloy_(?:live|test|ext|wst|mcp)_[A-Za-z0-9_-]{6,})/g, "cloy_***"],
+  [/\bcloy_(?:[a-z]+_){1,2}[A-Za-z0-9_-]{6,}/g, "cloy_***"],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 ***"],
   [/\b(xox[abp]-[A-Za-z0-9-]{8,})/g, "xox***"],
   [/\b(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g, "jwt***"],

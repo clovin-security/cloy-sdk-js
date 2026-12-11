@@ -1,4 +1,5 @@
 
+import { SDK_VERSION, sdkHeaders } from "./sdkInfo";
 import { CloyApiError } from "./errors";
 import { resolveMcpAuthHeaders } from "./auth";
 
@@ -12,7 +13,6 @@ const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
   "2024-11-05",
 ] as const;
 
-const SDK_VERSION = "1.0.0";
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
@@ -109,7 +109,7 @@ export class McpProtocolClient {
     const headers: Record<string, string> = {
       ...resolveMcpAuthHeaders(this.token),
       Accept: "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
@@ -212,7 +212,7 @@ export class McpProtocolClient {
     const headers: Record<string, string> = {
       ...resolveMcpAuthHeaders(this.token),
       Accept: "text/event-stream",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
@@ -291,7 +291,7 @@ export class McpProtocolClient {
       ...resolveMcpAuthHeaders(this.token),
       "Content-Type": "application/json",
       Accept: "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];

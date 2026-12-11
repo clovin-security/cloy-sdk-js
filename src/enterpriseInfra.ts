@@ -1,5 +1,6 @@
 
-import { CloyApiError, SDK_VERSION } from "./client";
+import { sdkHeaders } from "./sdkInfo";
+import { CloyApiError } from "./client";
 import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
@@ -109,7 +110,7 @@ export class EnterpriseInfraClient {
         headers: {
           ...resolveAuthHeaders({ bearerToken: this.token }),
           "Content-Type": "application/json",
-          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+          ...sdkHeaders(),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
@@ -163,12 +164,17 @@ export class EnterpriseInfraClient {
     await this.request("DELETE", `/${category}/connectors/${connectorId}`);
   }
 
-  async testConnector(category: ConnectorCategory, connectorId: string): Promise<{
+  /** Most categories test the credentials you pass (the route requires a body); `collaboration` tests the stored ones. */
+  async testConnector(
+    category: ConnectorCategory,
+    connectorId: string,
+    credentials?: Record<string, unknown>,
+  ): Promise<{
     success: boolean;
     message?: string;
     latencyMs?: number;
   }> {
-    return this.request("POST", `/${category}/connectors/${connectorId}/test`);
+    return this.request("POST", `/${category}/connectors/${connectorId}/test`, { credentials: credentials ?? {} });
   }
 
   /** Only categories with a scan route accept it (today: `collaboration`). */

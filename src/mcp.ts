@@ -1,11 +1,11 @@
 
+import { sdkHeaders } from "./sdkInfo";
 import { CloyApiError } from "./errors";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "1.0.0";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -105,7 +105,7 @@ export class McpClient {
     const headers: Record<string, string> = {
       ...resolveAuthHeaders(this.auth),
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];

@@ -1,10 +1,10 @@
 
+import { sdkHeaders } from "./sdkInfo";
 import { assertRestCredential } from "./auth";
 import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "1.0.0";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
@@ -38,6 +38,29 @@ export interface CreateFindingRouteRequest {
     minCvss?: number;
   };
   enabled?: boolean;
+}
+
+const SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"];
+
+/** Translate the client's field names into the backend's: destination_type, destination_config and conditions.
+ * The backend matches on one minimum severity, so `severities` becomes the lowest listed one as `min_severity`;
+ * `minCvss` has no backend field and is not sent. */
+function toWireBody(req: Partial<CreateFindingRouteRequest>): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (req.name !== undefined) body.name = req.name;
+  if (req.enabled !== undefined) body.enabled = req.enabled;
+  if (req.destination !== undefined) body.destination_type = req.destination;
+  if (req.destinationConfig !== undefined) body.destination_config = req.destinationConfig;
+  if (req.filters !== undefined) {
+    const conditions: Record<string, unknown> = {};
+    const listed = new Set((req.filters.severities ?? []).map((s) => String(s).toLowerCase()));
+    const lowest = SEVERITY_ORDER.find((s) => listed.has(s));
+    if (lowest) conditions.min_severity = lowest;
+    if (req.filters.types?.length) conditions.types = req.filters.types;
+    if (req.filters.personas?.length) conditions.personas = req.filters.personas;
+    if (Object.keys(conditions).length > 0) body.conditions = conditions;
+  }
+  return body;
 }
 
 export class FindingRoutesApiError extends CloyApiError {}
@@ -91,7 +114,7 @@ export class FindingRoutesClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
@@ -153,7 +176,7 @@ export class FindingRoutesClient {
   }
 
   async createRoute(req: CreateFindingRouteRequest): Promise<FindingRoute> {
-    return this.request("POST", "", req);
+    return this.request("POST", "", toWireBody(req));
   }
 
   async getRoute(routeId: string): Promise<FindingRoute> {
@@ -164,7 +187,7 @@ export class FindingRoutesClient {
     routeId: string,
     updates: Partial<CreateFindingRouteRequest>,
   ): Promise<FindingRoute> {
-    return this.request("PATCH", `/${routeId}`, updates);
+    return this.request("PATCH", `/${routeId}`, toWireBody(updates));
   }
 
   async deleteRoute(routeId: string): Promise<void> {

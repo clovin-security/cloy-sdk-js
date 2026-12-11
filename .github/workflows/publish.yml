@@ -1,0 +1,49 @@
+# Publish @cloy/sdk to npm with provenance.
+# Own-repo copy (RUN-349): the npm half of the umbrella sdk-publish workflow, which sat outside every repository and never ran.
+# Triggered by: manual dispatch only. `dryRun` defaults to true: build, test, pack and verify the version, publish nothing.
+# A real publish needs dryRun=false AND approval of the `sdk-publish` GitHub environment (configure required reviewers there).
+# Credentials: OIDC provenance plus the NPM_TOKEN environment secret. Nothing here runs on push or pull request.
+name: Publish npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      dryRun:
+        description: 'Build and verify only, publish nothing'
+        type: boolean
+        default: true
+
+concurrency:
+  group: sdk-publish-npm
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm (@cloy/sdk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.dryRun && 'sdk-dry-run' || 'sdk-publish' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Pack (what would be published)
+        run: npm pack --dry-run --json
+      - name: Publish with provenance
+        if: ${{ !inputs.dryRun }}
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

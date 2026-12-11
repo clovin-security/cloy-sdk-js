@@ -1,5 +1,6 @@
 
-import { CloyApiError, SDK_VERSION } from "./client";
+import { sdkHeaders } from "./sdkInfo";
+import { CloyApiError } from "./client";
 import type { CloyAuthConfig } from "./types";
 import { assertSessionCredential, resolveAuthHeaders } from "./auth";
 
@@ -105,7 +106,7 @@ export class ApiKeysClient {
     const headers: Record<string, string> = {
       ...resolveAuthHeaders(this.auth),
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];

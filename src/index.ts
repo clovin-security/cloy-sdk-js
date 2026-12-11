@@ -1,5 +1,11 @@
 
-export { CloyClient, SDK_VERSION, SdkEvent, SdkEventHandler } from "./client";
+export { CloyClient, CloyTimeoutError, SDK_VERSION } from "./client";
+export type { SdkEvent, SdkEventHandler, RequestOptions } from "./client";
+export { SDK_NAME, sdkHeaders } from "./sdkInfo";
+export { CloyKeyError, classifyCredential, validateCredential, redactKey, redactHeaders } from "./keys";
+export type { CredentialKind, CloyKeyErrorCode, CredentialProvider } from "./keys";
+export { compareSemver, readVersionSignals } from "./sdkWarnings";
+export type { SdkWarning, SdkWarningKind, SdkWarningHandler } from "./sdkWarnings";
 export { CloyApiError } from "./errors";
 export { createLogger, maskSecretText } from "./logger";
 export type { Logger, LogLevel, LogSink } from "./logger";
@@ -127,6 +133,8 @@ export type { ConnectorCategory } from "./enterpriseInfra";
 
 export { RaspSensorClient, RaspApiError, buildDlpRaspEvent } from "./rasp";
 export { IdentityAdminClient } from "./identity";
+export { PlatformAreaClient, PLATFORM_AREAS, apiKeyAccessTable } from "./platformAreas";
+export type { PlatformArea, PlatformAccess } from "./platformAreas";
 export type { IdentityLease, IdentityDelegationAllowlistEntry } from "./identity";
 export type {
   RaspMode,

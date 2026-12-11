@@ -1,10 +1,10 @@
 
+import { sdkHeaders } from "./sdkInfo";
 import { assertRestCredential } from "./auth";
 import { CloyApiError } from "./errors";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "1.0.0";
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
@@ -99,7 +99,7 @@ export class LlmProvidersClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];

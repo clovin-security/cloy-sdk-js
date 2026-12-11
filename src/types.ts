@@ -12,6 +12,21 @@ export interface CloyAuthConfig {
   onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   cacheResults?: boolean;
   cacheTtlMs?: number;
+  /**
+   * Key rotation: called before every request and used instead of `apiKey` / `bearerToken`.
+   * Return a platform API key or a session/OAuth bearer token.
+   */
+  keyProvider?: () => string | Promise<string>;
+  /** Called (never throws into the request) when the server signals a deprecation, sunset or minimum SDK version. */
+  onWarning?: (warning: import("./sdkWarnings").SdkWarning) => void;
+  /** Maximum retries for idempotent calls on 429/503 (default 3, 0 disables). */
+  maxRetries?: number;
+  /** First backoff step in ms before jitter (default 500). */
+  retryBaseDelayMs?: number;
+  /** Upper bound for any single wait, including Retry-After (default 60000). */
+  maxRetryDelayMs?: number;
+  /** Optional logger for debug lines; credentials are always masked. */
+  logger?: import("./logger").Logger;
 }
 
 
@@ -160,15 +175,23 @@ export interface PipelineRunResult {
 
 
 export interface IngestRequest {
+  /** Tool output format (the API field is toolFormat). */
   tool: ToolFormat;
+  /** Raw tool output; an object is sent as JSON text (the API field is content). */
   data: string | Record<string, unknown>;
+  /** What was scanned; the API refuses an empty target, so a missing one is sent as "unspecified". */
   target?: string;
   metadata?: Record<string, unknown>;
+  toolName?: string;
+  analysisPersona?: string;
+  callbackUrl?: string;
 }
 
 export interface IngestResponse {
   ingestId: string;
+  runId?: string;
   status: string;
+  /** Findings parsed from the upload (the API field is rawFindingsCount). */
   findingsIngested: number;
   truePositives: number;
   falsePositives: number;
@@ -178,9 +201,10 @@ export interface IngestResponse {
 
 export type WebhookTriggerType =
   | "on_push"
-  | "on_pr"
+  | "on_pull_request"
+  | "on_release"
   | "on_schedule"
-  | "on_deploy"
+  | "on_tool_complete"
   | "manual";
 
 export interface WebhookRegistration {

@@ -16,12 +16,34 @@ import type {
   PipelineMetrics,
   PipelineTemplate,
 } from "./types";
-import { resolveAuthHeaders, isPipelineApiKey } from "./auth";
+import { resolveAuthHeaders } from "./auth";
 import { CloyApiError, CloyNotSupportedError, describeApiError, resolveCloyError } from "./errors";
+import { CloyKeyError, classifyCredential, redactHeaders, validateCredential } from "./keys";
+import { maskSecretText } from "./logger";
+import { SDK_VERSION, sdkHeaders } from "./sdkInfo";
+import { readVersionSignals } from "./sdkWarnings";
+import type { SdkWarning } from "./sdkWarnings";
 import { normalizePipelineRunRequest } from "./pipeline";
 import { validateTarget } from "./targetValidation";
 
 export { CloyApiError } from "./errors";
+export { SDK_VERSION };
+
+/** Per-call options for the pipeline client. */
+export interface RequestOptions {
+  /** Caller-supplied idempotency key. Supplying one marks a POST as safe to retry on 429/503. */
+  idempotencyKey?: string;
+  /** Timeout for this call in ms (each attempt), overriding the client default. */
+  timeoutMs?: number;
+}
+
+/** A request attempt exceeded its timeout. */
+export class CloyTimeoutError extends CloyApiError {
+  constructor(timeoutMs: number) {
+    super(`Request timed out after ${timeoutMs}ms`, 0);
+    this.name = "CloyTimeoutError";
+  }
+}
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
@@ -29,15 +51,31 @@ const POLL_INTERVAL = 5_000;
 const POLL_INTERVAL_MIN = 1_000;
 const POLL_INTERVAL_MAX = 5_000;
 const MAX_POLL_DURATION = 1_800_000; 
-export const SDK_VERSION = "1.0.0";
 
-export type SdkEvent = "request" | "response" | "error" | "retry" | "rateLimited";
+export type SdkEvent = "request" | "response" | "error" | "retry" | "rateLimited" | "warning";
 export type SdkEventHandler = (event: { type: SdkEvent; data: unknown }) => void;
 
-const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH"]);
-const RETRY_STATUSES = new Set([429, 502, 503, 504]);
-const MAX_RETRIES = 3;
-const RETRY_BASE_DELAY_MS = 1_000;
+/** HTTP methods that are idempotent by definition and so safe to retry. POST is retried only with a caller-supplied idempotency key. */
+const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
+const RETRY_STATUSES = new Set([429, 503]);
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 500;
+const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
+
+/** Seconds or HTTP-date Retry-After to milliseconds; undefined when absent or invalid. */
+function parseRetryAfterMs(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return parseInt(v, 10) * 1_000;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : Math.max(0, t - Date.now());
+}
+
+/** Exponential backoff with full jitter: random in [step/2, step]. */
+function jitteredBackoffMs(attempt: number, baseMs: number, capMs: number): number {
+  const step = Math.min(baseMs * 2 ** attempt, capMs);
+  return Math.round(step / 2 + Math.random() * (step / 2));
+}
 
 function randomToken(bytes = 16): string {
   const buf = new Uint8Array(bytes);
@@ -45,13 +83,25 @@ function randomToken(bytes = 16): string {
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
+/** Parses a JSON body; an empty or non-JSON body (for example an HTML gateway error page) yields {} instead of a SyntaxError. */
+async function readJson(resp: Response): Promise<unknown> {
+  if (typeof resp.text !== "function") return resp.json();
+  const text = await resp.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export class CloyClient {
-  private _apiKey!: string;
-  private readonly bearerToken: string | undefined;
+  private readonly _resolveAuth!: () => Promise<Record<string, string>>;
+  private readonly _provider?: () => string | Promise<string>;
   private readonly baseUrl: string;
   private readonly timeout: number;
   private readonly pollIntervalMs: number;
@@ -61,26 +111,42 @@ export class CloyClient {
   private readonly onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   private readonly cacheResults: boolean;
   private readonly cacheTtlMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
+  private readonly maxRetryDelayMs: number;
+  private readonly onWarning?: (warning: SdkWarning) => void;
+  private readonly logger?: CloyAuthConfig["logger"];
+  private readonly _seenWarnings = new Set<string>();
   private _lastRequestId = "";
   private _resultCache = new Map<string, { data: PipelineRunResult; expiresAt: number }>();
   private readonly _eventHandlers = new Map<SdkEvent, Set<SdkEventHandler>>();
 
   constructor(config: CloyAuthConfig) {
-    if (!config.apiKey && !config.bearerToken) throw new Error("Cloy API key or bearer token is required");
-    if (config.apiKey) {
-      if (!isPipelineApiKey(config.apiKey)) {
-        throw new Error(
-          "Invalid Cloy API key: must be a platform key (cloy_live_… / cloy_test_… / cloy_sk_…) and at least 12 characters",
-        );
-      }
+    if (!config.apiKey && !config.bearerToken && !config.keyProvider) {
+      throw new Error("Cloy API key or bearer token is required");
     }
-    Object.defineProperty(this, "_apiKey", {
-      value: config.apiKey ?? "",
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    });
-    this.bearerToken = config.bearerToken;
+    // Credentials live in closures, never in enumerable properties, so JSON.stringify(client) and console.log(client) cannot leak them.
+    let resolveAuth: () => Promise<Record<string, string>>;
+    if (config.keyProvider) {
+      const provider = config.keyProvider;
+      this._provider = provider;
+      resolveAuth = async () => {
+        let value: string;
+        try {
+          value = await provider();
+        } catch (err: unknown) {
+          throw new CloyKeyError("PROVIDER_FAILED", `Cloy key provider failed: ${maskSecretText(err instanceof Error ? err.message : String(err))}`);
+        }
+        const key = validateCredential(value, "any");
+        return resolveAuthHeaders(classifyCredential(key) === "apiKey" ? { apiKey: key } : { bearerToken: key });
+      };
+    } else {
+      const apiKey = config.apiKey ? validateCredential(config.apiKey, "apiKey") : undefined;
+      const bearer = config.bearerToken ? validateCredential(config.bearerToken, "any") : undefined;
+      const headers = resolveAuthHeaders({ apiKey, bearerToken: bearer });
+      resolveAuth = async () => ({ ...headers });
+    }
+    Object.defineProperty(this, "_resolveAuth", { value: resolveAuth, enumerable: false, writable: false, configurable: false });
     this.baseUrl = (config.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.timeout = config.timeout || DEFAULT_TIMEOUT;
     this.pollIntervalMs = config.pollIntervalMs ?? POLL_INTERVAL;
@@ -90,6 +156,27 @@ export class CloyClient {
     this.onResponse = config.onResponse;
     this.cacheResults = config.cacheResults ?? false;
     this.cacheTtlMs = config.cacheTtlMs ?? 30_000;
+    this.maxRetries = Math.max(0, config.maxRetries ?? DEFAULT_MAX_RETRIES);
+    this.retryBaseDelayMs = config.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+    this.maxRetryDelayMs = config.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
+    this.onWarning = config.onWarning;
+    this.logger = config.logger;
+  }
+
+  /** Reports each distinct deprecation / sunset / upgrade signal once; never throws. */
+  private _inspectResponse(resp: Response, path: string): void {
+    for (const w of readVersionSignals(resp.headers, path)) {
+      const key = `${w.kind}:${w.value}:${w.path}`;
+      if (this._seenWarnings.has(key)) continue;
+      this._seenWarnings.add(key);
+      this.logger?.warn(w.message, { kind: w.kind });
+      this._emit("warning", w);
+      try {
+        this.onWarning?.(w);
+      } catch {
+        /* a faulty warning callback must not break the request */
+      }
+    }
   }
 
   on(event: SdkEvent, handler: SdkEventHandler): void {
@@ -121,36 +208,44 @@ export class CloyClient {
     path: string,
     body?: unknown,
     query?: Record<string, string>,
-    idempotencyKey?: string,
+    options: RequestOptions = {},
   ): Promise<ApiResponse<T>> {
     let url = `${this.baseUrl}/api/v1/pipeline${path}`;
     if (query) {
       const qs = new URLSearchParams(query).toString();
       if (qs) url += `?${qs}`;
     }
+    const timeoutMs = options.timeoutMs ?? this.timeout;
+    const canRetry = IDEMPOTENT_METHODS.has(method) || options.idempotencyKey !== undefined;
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
-      "X-Cloy-Request-Id": randomToken(16),
-      ...resolveAuthHeaders({ apiKey: this._apiKey, bearerToken: this.bearerToken }),
+    const buildHeaders = async (): Promise<Record<string, string>> => {
+      const h: Record<string, string> = {
+        "Content-Type": "application/json",
+        ...sdkHeaders(),
+        "X-Cloy-Request-Id": randomToken(16),
+        ...(await this._resolveAuth()),
+      };
+      if (method === "POST" || method === "PUT" || method === "PATCH") {
+        h["Idempotency-Key"] = options.idempotencyKey ?? randomToken(24);
+      }
+      return h;
     };
+    let headers = await buildHeaders();
     this._lastRequestId = headers["X-Cloy-Request-Id"];
-    if (IDEMPOTENT_METHODS.has(method)) {
-      headers["Idempotency-Key"] = idempotencyKey ?? randomToken(24);
-    }
 
     const hookStartTime = Date.now();
-    this.onRequest?.(method, path, headers);
-    this._emit("request", { method, path, headers, requestId: this._lastRequestId });
+    const safeHeaders = redactHeaders(headers);
+    this.onRequest?.(method, path, safeHeaders);
+    this._emit("request", { method, path, headers: safeHeaders, requestId: this._lastRequestId });
+    this.logger?.debug("cloy request", { method, path, requestId: this._lastRequestId });
 
-    let delayMs = RETRY_BASE_DELAY_MS;
-    let lastErr: Error = new Error("No attempts made");
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    let reauthed = false;
+    let attempt = 0;
+    for (;;) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeout);
-
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       let resp: Response;
+      let json: unknown;
       try {
         resp = await fetch(url, {
           method,
@@ -158,52 +253,66 @@ export class CloyClient {
           body: body ? JSON.stringify(body) : undefined,
           signal: controller.signal,
         });
+        this._inspectResponse(resp, path);
+        // The timer stays armed while the body is read, so a stalled body cannot hang the call.
+        json = await readJson(resp);
       } catch (err: unknown) {
-        clearTimeout(timer);
-        throw err instanceof Error ? err : new Error(String(err));
+        if (controller.signal.aborted) throw new CloyTimeoutError(timeoutMs);
+        const e = err instanceof Error ? err : new Error(String(err));
+        const masked = new Error(maskSecretText(e.message));
+        masked.name = e.name;
+        throw masked;
       } finally {
         clearTimeout(timer);
       }
 
-      if (!RETRY_STATUSES.has(resp.status)) {
-        this.onResponse?.(method, path, resp.status, Date.now() - hookStartTime, this._lastRequestId);
-        this._emit("response", { method, path, statusCode: resp.status, durationMs: Date.now() - hookStartTime, requestId: this._lastRequestId });
-        const json = await resp.json();
-        if (!resp.ok) {
-          const errMsg = describeApiError(json, resp.statusText);
-          this._emit("error", { method, path, statusCode: resp.status, error: errMsg, requestId: this._lastRequestId });
-          throw resolveCloyError(errMsg, resp.status, json);
+      // A rotated key: retry once with the provider's current credential.
+      if (resp.status === 401 && this._provider && !reauthed) {
+        reauthed = true;
+        const fresh = await buildHeaders();
+        const oldAuth = headers["X-Cloy-Api-Key"] ?? headers["Authorization"];
+        const newAuth = fresh["X-Cloy-Api-Key"] ?? fresh["Authorization"];
+        if (newAuth !== oldAuth) {
+          headers = fresh;
+          this._lastRequestId = headers["X-Cloy-Request-Id"];
+          continue;
         }
-        return json as ApiResponse<T>;
       }
 
-      if (attempt === MAX_RETRIES) {
-        lastErr = new CloyApiError(`Server error (${resp.status}) after ${MAX_RETRIES} retries`, resp.status, {});
-        this.onResponse?.(method, path, resp.status, Date.now() - hookStartTime, this._lastRequestId);
-        this._emit("error", { method, path, statusCode: resp.status, error: lastErr.message, requestId: this._lastRequestId });
-        break;
+      if (RETRY_STATUSES.has(resp.status) && canRetry && attempt < this.maxRetries) {
+        const retryAfter = resp.headers?.get?.("Retry-After") ?? null;
+        const fromHeader = parseRetryAfterMs(retryAfter);
+        const delayMs = Math.min(
+          fromHeader ?? jitteredBackoffMs(attempt, this.retryBaseDelayMs, this.maxRetryDelayMs),
+          this.maxRetryDelayMs,
+        );
+        this._emit("retry", { method, path, attempt, statusCode: resp.status, delayMs });
+        if (resp.status === 429) this._emit("rateLimited", { method, path, attempt, retryAfter });
+        this.logger?.debug("cloy retry", { method, path, attempt, statusCode: resp.status, delayMs });
+        await sleep(delayMs);
+        attempt++;
+        continue;
       }
 
-      const retryAfter = resp.headers.get("Retry-After");
-      if (retryAfter && /^\d+$/.test(retryAfter.trim())) {
-        delayMs = parseInt(retryAfter, 10) * 1_000;
-      } else {
-        delayMs = Math.min(delayMs * 2, 60_000);
+      const durationMs = Date.now() - hookStartTime;
+      this.onResponse?.(method, path, resp.status, durationMs, this._lastRequestId);
+      this._emit("response", { method, path, statusCode: resp.status, durationMs, requestId: this._lastRequestId });
+      if (!resp.ok) {
+        const errMsg = maskSecretText(describeApiError(json, resp.statusText));
+        this._emit("error", { method, path, statusCode: resp.status, error: errMsg, requestId: this._lastRequestId });
+        throw resolveCloyError(errMsg, resp.status, json);
       }
-      await sleep(delayMs);
-      this._emit("retry", { method, path, attempt, statusCode: resp.status, delayMs });
-      if (resp.status === 429) this._emit("rateLimited", { method, path, attempt, retryAfter });
+      return json as ApiResponse<T>;
     }
-    throw lastErr;
   }
 
 
-  async startRun(req: PipelineRunRequest): Promise<PipelineRunResponse> {
+  async startRun(req: PipelineRunRequest, options?: RequestOptions): Promise<PipelineRunResponse> {
     if (req.target !== undefined && req.target !== null && !validateTarget(req.target)) {
       throw new Error(`Invalid or unsafe target (malformed, private IP range or metadata endpoint):${String(req.target).slice(0, 200)}`);
     }
     const body = normalizePipelineRunRequest(req);
-    const resp = await this.request<PipelineRunResponse>("POST", "/runs", body);
+    const resp = await this.request<PipelineRunResponse>("POST", "/runs", body, undefined, options);
     const data = resp.data;
     if (!data.sessionId) {
       data.sessionId =
@@ -212,15 +321,18 @@ export class CloyClient {
     return data;
   }
 
-  async getRunStatus(runId: string): Promise<PipelineRunStatus> {
+  async getRunStatus(runId: string, options?: RequestOptions): Promise<PipelineRunStatus> {
     const resp = await this.request<PipelineRunStatus>(
       "GET",
-      `/runs/${runId}`,
+      `/runs/${encodeURIComponent(runId)}`,
+      undefined,
+      undefined,
+      options,
     );
     return resp.data;
   }
 
-  async getRunResults(runId: string): Promise<PipelineRunResult> {
+  async getRunResults(runId: string, options?: RequestOptions): Promise<PipelineRunResult> {
     if (this.cacheResults) {
       const cached = this._resultCache.get(runId);
       if (cached && cached.expiresAt > Date.now()) {
@@ -229,7 +341,10 @@ export class CloyClient {
     }
     const resp = await this.request<PipelineRunResult>(
       "GET",
-      `/runs/${runId}/results`,
+      `/runs/${encodeURIComponent(runId)}/results`,
+      undefined,
+      undefined,
+      options,
     );
     if (this.cacheResults) {
       this._resultCache.set(runId, { data: resp.data, expiresAt: Date.now() + this.cacheTtlMs });
@@ -237,8 +352,8 @@ export class CloyClient {
     return resp.data;
   }
 
-  async cancelRun(runId: string): Promise<void> {
-    await this.request("POST", `/runs/${runId}/cancel`);
+  async cancelRun(runId: string, options?: RequestOptions): Promise<void> {
+    await this.request("POST", `/runs/${encodeURIComponent(runId)}/cancel`, undefined, undefined, options);
   }
 
   async listRuns(options?: {
@@ -299,10 +414,11 @@ export class CloyClient {
     const url = `${this.baseUrl}/api/v1/pipeline/runs/${encodeURIComponent(runId)}/events`;
     const headers: Record<string, string> = {
       Accept: "text/event-stream",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
-      ...resolveAuthHeaders({ apiKey: this._apiKey, bearerToken: this.bearerToken }),
+      ...sdkHeaders(),
+      ...(await this._resolveAuth()),
     };
     const resp = await fetch(url, { headers, signal: AbortSignal.timeout(this.maxWaitMs) });
+    this._inspectResponse(resp, `/runs/${runId}/events`);
     if (!resp.ok || !resp.body) {
       throw new CloyApiError(`SSE connect failed: ${resp.status}`, resp.status);
     }
@@ -393,20 +509,46 @@ export class CloyClient {
     return result.findings;
   }
 
+  /**
+   * Record the remediation status an incident tool reports for a run (open, in_remediation, on_hold,
+   * findings_resolved, resolved, closed). The run lifecycle (pending, running, completed) stays with the pipeline
+   * service; setting the status a run already has is a no-op. Needs the pipeline:execute scope.
+   */
   async updateRunStatus(
     runId: string,
-    update: { status?: string; source?: string; metadata?: Record<string, unknown> },
+    update: { status: string; source?: string; metadata?: Record<string, string | number | boolean> },
+    options?: RequestOptions,
   ): Promise<void> {
-    // No backend route: the run lifecycle is owned by the pipeline service, a client cannot set a run's status.
-    void runId;
-    void update;
-    throw new CloyNotSupportedError("updateRunStatus");
+    await this.request("PATCH", `/runs/${encodeURIComponent(runId)}/remediation-status`, update, undefined, options);
+  }
+
+  /**
+   * Set the status of a finding (open, acknowledged, in_progress, resolved, accepted_risk, false_positive).
+   * A move the lifecycle does not allow (for example acknowledged after resolved) is refused with HTTP 409;
+   * setting the status a finding already has is a no-op. Needs the pipeline:execute scope.
+   */
+  async updateFindingStatus(
+    findingId: string,
+    update: { status: string; source?: string; runId?: string; issueKey?: string; note?: string },
+    options?: RequestOptions,
+  ): Promise<void> {
+    await this.request("PATCH", `/findings/${encodeURIComponent(findingId)}/status`, update, undefined, options);
   }
 
 
   async ingest(req: IngestRequest): Promise<IngestResponse> {
-    const resp = await this.request<IngestResponse>("POST", "/ingest", req);
-    return resp.data;
+    const body: Record<string, unknown> = {
+      toolFormat: req.tool,
+      target: req.target || "unspecified",
+      content: typeof req.data === "string" ? req.data : JSON.stringify(req.data),
+    };
+    if (req.metadata) body.metadata = req.metadata;
+    if (req.toolName) body.toolName = req.toolName;
+    if (req.analysisPersona) body.analysisPersona = req.analysisPersona;
+    if (req.callbackUrl) body.callbackUrl = req.callbackUrl;
+    const resp = await this.request<IngestResponse & { rawFindingsCount?: number }>("POST", "/ingest", body);
+    const data = resp.data;
+    return { ...data, findingsIngested: data.findingsIngested ?? data.rawFindingsCount ?? 0 };
   }
 
   async getIngestResults(
@@ -528,14 +670,9 @@ export class CloyClient {
   }
 
   async *iterFindings(runId: string, pageSize = 100): AsyncGenerator<Finding[], void, unknown> {
-    let offset = 0;
-    while (true) {
-      const result = await this.getRunResults(runId);
-      const page = result.findings.slice(offset, offset + pageSize);
-      if (page.length === 0) break;
-      yield page;
-      offset += pageSize;
-      if (offset >= result.findings.length) break;
+    const result = await this.getRunResults(runId);
+    for (let offset = 0; offset < result.findings.length; offset += pageSize) {
+      yield result.findings.slice(offset, offset + pageSize);
     }
   }
 
@@ -552,7 +689,7 @@ export class CloyClient {
       "X-Cloy-Webhook-Secret": secret,
       "X-Cloy-Signature": `sha256=${sig}`,
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
     };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeout);
@@ -563,8 +700,9 @@ export class CloyClient {
         body,
         signal: controller.signal,
       });
-      const json = await resp.json();
-      if (!resp.ok) throw resolveCloyError(describeApiError(json, resp.statusText), resp.status, json);
+      this._inspectResponse(resp, `/webhooks/${webhookId}/trigger`);
+      const json = (await readJson(resp)) as { data?: { triggered: boolean; runId?: string } } & { triggered: boolean; runId?: string };
+      if (!resp.ok) throw resolveCloyError(maskSecretText(describeApiError(json, resp.statusText)), resp.status, json);
       return json.data ?? json;
     } finally {
       clearTimeout(timer);

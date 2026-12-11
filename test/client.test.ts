@@ -13,7 +13,7 @@ describe("CloyClient", () => {
   });
 
   it("exports SDK_VERSION", () => {
-    expect(SDK_VERSION).toBe("1.0.0");
+    expect(SDK_VERSION).toBe("2.0.2");
   });
 
   it("rejects localhost targets", async () => {

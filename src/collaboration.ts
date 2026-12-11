@@ -1,5 +1,6 @@
 
-import { CloyApiError, SDK_VERSION } from "./client";
+import { sdkHeaders } from "./sdkInfo";
+import { CloyApiError } from "./client";
 import type { CloyAuthConfig } from "./types";
 import { resolveAuthHeaders } from "./auth";
 
@@ -74,7 +75,7 @@ export class CollaborationClient {
         headers: {
           ...resolveAuthHeaders(this.auth),
           "Content-Type": "application/json",
-          "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+          ...sdkHeaders(),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,

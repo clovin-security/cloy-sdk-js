@@ -1,4 +1,4 @@
-# @cloy/sdk — Clovin Security SDK v1.0.0
+# @cloy/sdk — Clovin Security SDK v2.0.2
 
 [![npm](https://img.shields.io/npm/v/@cloy/sdk.svg)](https://www.npmjs.com/package/@cloy/sdk)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -54,6 +54,24 @@ The client uses the tenant from the authenticated credential; it does not
 accept a tenant ID override. Lease handles are sensitive and should not be
 logged or inserted into model prompts.
 
+## Platform areas and API keys
+
+`PlatformAreaClient` reaches areas with no dedicated client. A key may read posture and inventory and run scans,
+assessments and workflows; people, billing, mailbox and response administration stays in the dashboard.
+
+| Area | Key access | Calls allowed |
+|---|---|---|
+| `post_quantum`, `data_security`, `agent_assurance` | read | GET |
+| `asvm`, `compliance`, `workflows` | run | GET, POST |
+| `email_browser_security`, `soc_and_domains`, `org_and_billing` | dashboard only | none (`CloyNotSupportedError`) |
+
+```ts
+const asvm = new PlatformAreaClient("asvm", { apiKey: process.env.CLOY_API_KEY! });
+await asvm.post("/asvm/scans", { target: "staging.example.com" });
+```
+
+Paths are relative to `/api/v1` and must stay inside the area's route prefixes (`apiKeyAccessTable()` lists them).
+
 ## MCP (Cursor / Claude)
 
 ```ts
@@ -69,6 +87,30 @@ const tools = await mcp.listTools();
 REST clients take a user JWT or a platform API key (`cloy_live_*`, `cloy_test_*`). They throw on a `cloy_mcp_*` token
 (only `McpProtocolClient` uses it) and on a `cloy_ext_*` token (extension WebSocket only). `ApiKeysClient`,
 `McpTokensClient` and `McpSessionClient` take a user JWT only. `ProxyClient` takes an extension token or a user JWT.
+
+## Key rotation, warnings and retries
+
+```ts
+const cloy = new CloyClient({
+  // Called before every request: rotate without rebuilding the client.
+  keyProvider: () => currentKeyFromYourSecretStore(),
+  onWarning: (w) => console.warn(`[cloy] ${w.kind}: ${w.message}`),
+  maxRetries: 3,
+  timeout: 30_000,
+});
+
+await cloy.startRun(
+  { persona: "pentester", target: "https://example.com" },
+  { idempotencyKey: "nightly-2026-12-09" },
+);
+```
+
+- Keys are validated before any request: `cloy_live_*` and `cloy_test_*` platform keys, or a session/OAuth bearer token. Errors name the key
+  family and never include the key; hooks and logs show masked values.
+- Every request carries `X-Cloy-SDK-Name` and `X-Cloy-SDK-Version`. If the service signals a deprecation, a sunset date or a newer minimum
+  SDK version, `onWarning` is called once per signal; requests never fail because of it.
+- Calls that are safe to repeat are retried on 429 and 503 with jittered backoff, honoring `Retry-After`. A POST is retried only when you
+  pass an `idempotencyKey`. `timeout` (or a per-call `timeoutMs`) applies to each attempt.
 
 ## Modules
 

@@ -1,4 +1,5 @@
 
+import { sdkHeaders } from "./sdkInfo";
 import type {
   CloyAuthConfig,
   VpnProviderInfo,
@@ -15,7 +16,6 @@ import { resolveAuthHeaders } from "./auth";
 
 const DEFAULT_BASE_URL = "https://api.clovinsec.com";
 const DEFAULT_TIMEOUT = 30_000;
-const SDK_VERSION = "1.0.0";
 
 const BASE_PATH = "/api/v1/integrations/vpn";
 
@@ -63,7 +63,7 @@ export class VpnClient {
     const headers: Record<string, string> = {
       ...resolveAuthHeaders(this.auth),
       "Content-Type": "application/json",
-      "User-Agent": `@cloy/sdk/${SDK_VERSION}`,
+      ...sdkHeaders(),
       "X-Cloy-Request-Id": randomToken(16),
     };
     this._lastRequestId = headers["X-Cloy-Request-Id"];
