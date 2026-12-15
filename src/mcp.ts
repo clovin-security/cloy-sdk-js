@@ -95,8 +95,9 @@ export class McpClient {
     body?: unknown,
     query?: Record<string, string>,
     idempotencyKey?: string,
+    prefix = "/api/v1/integrations/mcp-servers",
   ): Promise<T> {
-    let url = `${this.baseUrl}/api/v1/integrations/mcp-servers${path}`;
+    let url = `${this.baseUrl}${prefix}${path}`;
     if (query) {
       const qs = new URLSearchParams(query).toString();
       if (qs) url += `?${qs}`;
@@ -189,6 +190,53 @@ export class McpClient {
 
   async disconnect(connectionId: string): Promise<void> {
     await this.request("DELETE", `/${connectionId}`);
+  }
+
+  // ---- Gateway credentials and OAuth (/api/v1/gateway/mcp, needs gateway:admin) ----
+
+  private static readonly GATEWAY_MCP = "/api/v1/gateway/mcp";
+
+  /** Vault an API-key credential so the Gateway can send it to a connected MCP server. Never returned again. */
+  async vaultCredential(request: {
+    connectionId: string;
+    principalKind: "gateway_key" | "agent";
+    principalId: string;
+    credentialFields: Record<string, string>;
+    ttlSeconds?: number;
+  }): Promise<Record<string, unknown>> {
+    return this.request("POST", "/credentials", request, undefined, undefined, McpClient.GATEWAY_MCP);
+  }
+
+  async listCredentials(): Promise<{ credentials: Record<string, unknown>[]; total: number }> {
+    return this.request("GET", "/credentials", undefined, undefined, undefined, McpClient.GATEWAY_MCP);
+  }
+
+  async revokeCredential(credentialId: string): Promise<Record<string, unknown>> {
+    return this.request("DELETE", `/credentials/${credentialId}`, undefined, undefined, undefined, McpClient.GATEWAY_MCP);
+  }
+
+  /** Start an OAuth grant; open the returned `authorizeUrl` in a browser. */
+  async startOauth(
+    connectionId: string,
+    providerConfig: {
+      authorizeEndpoint: string;
+      tokenEndpoint: string;
+      clientId: string;
+      redirectUri: string;
+      scopes: string[];
+      clientSecret?: string;
+      resource?: string;
+    },
+  ): Promise<{ authorizeUrl: string; state: string; expiresAt?: string }> {
+    return this.request("POST", "/oauth/authorize", { connectionId, providerConfig }, undefined, undefined, McpClient.GATEWAY_MCP);
+  }
+
+  async refreshOauth(connectionId: string): Promise<Record<string, unknown>> {
+    return this.request("POST", "/oauth/refresh", { connectionId }, undefined, undefined, McpClient.GATEWAY_MCP);
+  }
+
+  async revokeOauth(connectionId: string): Promise<Record<string, unknown>> {
+    return this.request("POST", "/oauth/revoke", { connectionId }, undefined, undefined, McpClient.GATEWAY_MCP);
   }
 
   async testConnection(connectionId: string): Promise<{

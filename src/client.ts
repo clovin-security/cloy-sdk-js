@@ -99,6 +99,17 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Merges string-valued headers an onRequest hook chose to contribute into the real request. */
+function mergeRequestHeaders(
+  target: Record<string, string>,
+  extra: Record<string, string> | void | undefined,
+): void {
+  if (!extra || typeof extra !== "object") return;
+  for (const [name, value] of Object.entries(extra)) {
+    if (typeof value === "string" && value) target[name] = value;
+  }
+}
+
 export class CloyClient {
   private readonly _resolveAuth!: () => Promise<Record<string, string>>;
   private readonly _provider?: () => string | Promise<string>;
@@ -107,7 +118,7 @@ export class CloyClient {
   private readonly pollIntervalMs: number;
   private readonly maxWaitMs: number;
   private readonly keepAlive: boolean;
-  private readonly onRequest?: (method: string, path: string, headers: Record<string, string>) => void;
+  private readonly onRequest?: (method: string, path: string, headers: Record<string, string>) => Record<string, string> | void;
   private readonly onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   private readonly cacheResults: boolean;
   private readonly cacheTtlMs: number;
@@ -235,7 +246,10 @@ export class CloyClient {
 
     const hookStartTime = Date.now();
     const safeHeaders = redactHeaders(headers);
-    this.onRequest?.(method, path, safeHeaders);
+    // The hook observes redacted headers; a returned record is merged into the real
+    // request so integrations can add identification headers without seeing secrets.
+    const hookHeaders = this.onRequest?.(method, path, safeHeaders);
+    mergeRequestHeaders(headers, hookHeaders);
     this._emit("request", { method, path, headers: safeHeaders, requestId: this._lastRequestId });
     this.logger?.debug("cloy request", { method, path, requestId: this._lastRequestId });
 
@@ -274,6 +288,7 @@ export class CloyClient {
         const newAuth = fresh["X-Cloy-Api-Key"] ?? fresh["Authorization"];
         if (newAuth !== oldAuth) {
           headers = fresh;
+          mergeRequestHeaders(headers, hookHeaders);
           this._lastRequestId = headers["X-Cloy-Request-Id"];
           continue;
         }
@@ -417,6 +432,9 @@ export class CloyClient {
       ...sdkHeaders(),
       ...(await this._resolveAuth()),
     };
+    const ssePath = `/runs/${encodeURIComponent(runId)}/events`;
+    const hookHeaders = this.onRequest?.("GET", ssePath, redactHeaders(headers));
+    mergeRequestHeaders(headers, hookHeaders);
     const resp = await fetch(url, { headers, signal: AbortSignal.timeout(this.maxWaitMs) });
     this._inspectResponse(resp, `/runs/${runId}/events`);
     if (!resp.ok || !resp.body) {
@@ -588,18 +606,38 @@ export class CloyClient {
   async listPersonas(): Promise<
     { persona: PersonaType; label: string; description: string }[]
   > {
+    type PersonaEntry = { persona: PersonaType; label: string; description: string };
     const resp = await this.request<
-      { persona: PersonaType; label: string; description: string }[]
+      | PersonaEntry[]
+      | { personas?: Record<string, { name?: string; description?: string }> }
+      | null
     >("GET", "/personas");
-    return resp.data;
+    const data = resp.data;
+    if (Array.isArray(data)) return data;
+    const catalog = data?.personas;
+    if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) return [];
+    return Object.entries(catalog).map(([key, info]) => ({
+      persona: key as PersonaType,
+      label: info?.name ?? key,
+      description: info?.description ?? "",
+    }));
   }
 
   async listTools(): Promise<{ tool: ToolFormat; label: string }[]> {
-    const resp = await this.request<{ tool: ToolFormat; label: string }[]>(
-      "GET",
-      "/tools",
-    );
-    return resp.data;
+    type ToolEntry = { tool: ToolFormat; label: string };
+    const resp = await this.request<
+      | ToolEntry[]
+      | { tools?: Record<string, { name?: string }> }
+      | null
+    >("GET", "/tools");
+    const data = resp.data;
+    if (Array.isArray(data)) return data;
+    const catalog = data?.tools;
+    if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) return [];
+    return Object.entries(catalog).map(([key, info]) => ({
+      tool: key as ToolFormat,
+      label: info?.name ?? key,
+    }));
   }
 
 

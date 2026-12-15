@@ -30,7 +30,7 @@ export interface RaspRegisterRequest {
   environment?: string;
   version?: string;
   mode?: RaspMode;
-  /** @deprecated Tenant is JWT-scoped — never send client tenant_id (MUST §12). */
+  /** @deprecated Tenant is JWT-scoped — never send client tenant_id. */
   tenant_id?: string;
   metadata?: Record<string, unknown>;
 }

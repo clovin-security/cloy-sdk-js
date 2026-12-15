@@ -12,6 +12,7 @@ import type {
 
 
 const DEFAULT_WS_ENDPOINT = "wss://api.clovinsec.com/ws/browser-extension";
+const DEFAULT_API_BASE = "https://api.clovinsec.com";
 const DEFAULT_FLUSH_INTERVAL_MS = 3_000;
 const DEFAULT_BATCH_SIZE = 50;
 const DEFAULT_MAX_BODY_BYTES = 4_096;
@@ -76,6 +77,7 @@ export class ProxyClient {
     this.config = {
       mode: config.mode,
       wsEndpoint: config.wsEndpoint ?? DEFAULT_WS_ENDPOINT,
+      apiBaseUrl: config.apiBaseUrl ?? apiBaseFromWsEndpoint(config.wsEndpoint ?? DEFAULT_WS_ENDPOINT),
       sessionToken: config.sessionToken ?? "",
       protocols: config.protocols ?? ["http", "https", "websocket", "grpc"],
       includePatterns: config.includePatterns ?? ["*"],
@@ -97,7 +99,7 @@ export class ProxyClient {
     if (isMcpToken(token) || isPipelineApiKey(token)) {
       throw new Error("ProxyClient takes an extension token (cloy_ext_*) or a user JWT, not an MCP token or API key");
     }
-    this._connectWs();
+    void this._connectWs();
     this.flushTimer = setInterval(() => this._flush(), this.config.flushIntervalMs);
   }
 
@@ -312,20 +314,28 @@ export class ProxyClient {
   }
 
 
-  private _connectWs(): void {
+  private async _connectWs(): Promise<void> {
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
       return;
     }
 
     try {
+      const ticket = await this._mintWsTicket();
       const url = new URL(this.config.wsEndpoint);
-      if (this.config.sessionToken) {
-        url.searchParams.set("token", this.config.sessionToken);
-      }
+      url.searchParams.set("ticket", ticket);
       url.searchParams.set("mode", this.config.mode);
       url.searchParams.set("client", "sdk");
 
-      this.ws = new WebSocket(url.toString());
+      // The WS origin guard admits Origin-less handshakes only with a Bearer
+      // header (non-browser clients); browsers/extensions send their own
+      // Origin instead. Node's WebSocket (undici) accepts a headers option.
+      const token = this.config.sessionToken.trim();
+      this.ws =
+        typeof window === "undefined"
+          ? new WebSocket(url.toString(), {
+              headers: { Authorization: `Bearer ${token}` },
+            } as unknown as string[])
+          : new WebSocket(url.toString());
 
       this.ws.addEventListener("open", () => {
         this.wsReady = true;
@@ -366,8 +376,37 @@ export class ProxyClient {
     this.reconnectAttempts++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this._connectWs();
+      void this._connectWs();
     }, delay);
+  }
+
+  private async _mintWsTicket(): Promise<string> {
+    /**
+     * Mint a one-time ``cloy_wst_*`` ticket for ``/ws/browser-extension``.
+     * The socket rejects raw session tokens (close 4001); tickets come from
+     * ``POST /api/v1/integrations/extension/ws-ticket`` with the extension
+     * token or user JWT as bearer.
+     */
+    const token = this.config.sessionToken.trim();
+    if (!token) {
+      throw new Error("ProxyClient requires sessionToken to mint a WebSocket ticket");
+    }
+    const resp = await fetch(`${this.config.apiBaseUrl}/api/v1/integrations/extension/ws-ticket`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = (await resp.json().catch(() => ({}))) as {
+      data?: { ticket?: string };
+      detail?: string;
+      message?: string;
+    };
+    const ticket = json?.data?.ticket;
+    if (!resp.ok || !ticket) {
+      throw new Error(
+        `WS ticket mint failed (${resp.status}): ${json?.detail ?? json?.message ?? "no ticket returned"}`,
+      );
+    }
+    return ticket;
   }
 
   private _handleServerMessage(raw: string): void {
@@ -573,10 +612,22 @@ function stripHeaders(headers: Record<string, string>): Record<string, string> {
   return result;
 }
 
+function apiBaseFromWsEndpoint(wsEndpoint: string): string {
+  try {
+    const u = new URL(wsEndpoint);
+    const scheme = u.protocol === "wss:" ? "https:" : u.protocol === "ws:" ? "http:" : u.protocol;
+    return `${scheme}//${u.host}`;
+  } catch {
+    return DEFAULT_API_BASE;
+  }
+}
+
 function matchGlob(str: string, pattern: string): boolean {
+  // `*` must cross `/` — the shipped defaults ("*", "*/favicon.ico") only
+  // match real URLs when the wildcard spans the whole string.
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*\*/g, ".+")
-    .replace(/\*/g, "[^/]*");
+    .replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`).test(str);
 }

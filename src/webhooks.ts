@@ -163,7 +163,24 @@ export class WebhooksClient {
     secret?: string;
     enabled?: boolean;
   }): Promise<Webhook> {
-    return this.request("POST", "", req);
+    // Backend IntegrationsCreateWebhookRequest accepts only {url, events,
+    // description}; the server generates the signing secret (returned once)
+    // and always creates active webhooks. Fail closed on inputs it cannot honour.
+    if (req.secret !== undefined) {
+      throw new Error(
+        "createWebhook: custom secrets are not supported — the API generates the signing secret and returns it once in the response",
+      );
+    }
+    if (req.enabled === false) {
+      throw new Error(
+        "createWebhook: enabled=false is not supported — the API always creates active webhooks",
+      );
+    }
+    return this.request("POST", "", {
+      url: req.url,
+      events: req.events,
+      description: req.name,
+    });
   }
 
   async deleteWebhook(webhookId: string): Promise<void> {
@@ -172,14 +189,23 @@ export class WebhooksClient {
 
   async listEvents(options?: {
     webhookId?: string;
-    status?: "delivered" | "failed" | "pending";
+    status?: "delivered" | "failed" | "retrying" | "pending";
     limit?: number;
   }): Promise<{ events: WebhookEvent[]; total: number }> {
+    // GET /deliveries is the durable outbound delivery log; GET /events is the
+    // static catalog of subscribable event types and ignores these filters.
     const q: Record<string, string> = {};
     if (options?.webhookId) q.webhookId = options.webhookId;
     if (options?.status) q.status = options.status;
-    if (options?.limit !== undefined) q.limit = String(options.limit);
-    return this.request("GET", "/events", undefined, q);
+    if (options?.limit !== undefined) q.limit = String(Math.min(options.limit, 200));
+    const resp = await this.request<{ deliveries?: WebhookEvent[]; total?: number }>(
+      "GET",
+      "/deliveries",
+      undefined,
+      q,
+    );
+    const deliveries = Array.isArray(resp?.deliveries) ? resp.deliveries : [];
+    return { events: deliveries, total: resp?.total ?? deliveries.length };
   }
 
   async testWebhook(webhookId: string): Promise<{

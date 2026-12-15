@@ -216,6 +216,6 @@ export class ApiKeysClient {
   async validateKey(apiKey: string): Promise<{ valid: boolean; keyPrefix?: string }> {
     const key = apiKey?.trim();
     if (!key) throw new Error("apiKey is required for validateKey");
-    return this.request("POST", "/validate", undefined, { apiKey: key });
+    return this.request("POST", "/validate", { apiKey: key });
   }
 }

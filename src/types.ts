@@ -8,7 +8,12 @@ export interface CloyAuthConfig {
   pollIntervalMs?: number;
   maxWaitMs?: number;
   keepAlive?: boolean;
-  onRequest?: (method: string, path: string, headers: Record<string, string>) => void;
+  /**
+   * Pre-request hook. It observes the outgoing headers with credentials redacted;
+   * returning a `Record<string, string>` merges those entries into the real request
+   * (lets integrations add identification headers without seeing secrets).
+   */
+  onRequest?: (method: string, path: string, headers: Record<string, string>) => Record<string, string> | void;
   onResponse?: (method: string, path: string, statusCode: number, durationMs: number, requestId: string) => void;
   cacheResults?: boolean;
   cacheTtlMs?: number;
@@ -473,6 +478,8 @@ export type ProxyProtocol = "http" | "https" | "websocket" | "grpc";
 export interface ProxyConfig {
   mode: ProxyMode;
   wsEndpoint?: string;
+  /** HTTP(S) API base used to mint one-time WS tickets; defaults to the wsEndpoint origin. */
+  apiBaseUrl?: string;
   sessionToken?: string;
   protocols?: ProxyProtocol[];
   includePatterns?: string[];
