@@ -646,7 +646,9 @@ export class CloyClient {
       "GET",
       "/health",
     );
-    return resp.data;
+    // Pipeline health is a public liveness endpoint and intentionally returns
+    // the health document directly rather than the standard success/data envelope.
+    return resp.data ?? (resp as unknown as { status: string; version: string });
   }
 
 

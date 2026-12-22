@@ -119,3 +119,34 @@ describe("listTools catalog envelope", () => {
     expect(await makeClient().listTools()).toEqual([]);
   });
 });
+
+describe("pipeline health response shape", () => {
+  const original = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = original;
+    vi.restoreAllMocks();
+  });
+
+  it("accepts the backend's bare public health document", async () => {
+    const health = {
+      status: "ok",
+      check: "liveness",
+      readiness: "not_observed",
+      service: "cloy-pipeline-integration",
+      version: "1.0.0",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(reply(200, health));
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const out = await makeClient().health();
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://api.example.test/api/v1/pipeline/health");
+    expect(out).toEqual(health);
+  });
+
+  it("still accepts a success/data envelope health document", async () => {
+    const health = { status: "ok", version: "1.0.0" };
+    mockCatalog(health);
+    await expect(makeClient().health()).resolves.toEqual(health);
+  });
+});
