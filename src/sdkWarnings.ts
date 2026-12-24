@@ -83,7 +83,7 @@ export function readVersionSignals(headers: HeaderReader | undefined | null, pat
         minSdkVersion: min.trim(),
         sdkVersion: SDK_VERSION,
         path,
-        message: `@cloy/sdk ${SDK_VERSION} is older than the minimum supported version ${min.trim()}; upgrade with: npm install @cloy/sdk@latest`,
+        message: `@cloy/sdk ${SDK_VERSION} is older than the minimum supported version ${min.trim()}; upgrade with: curl -fsSL https://api.clovinsec.com/sdk/install.sh | bash`,
       });
     }
   } catch {
